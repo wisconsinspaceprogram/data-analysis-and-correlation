@@ -1,0 +1,20 @@
+# Test data stays local, only code goes in the repo
+*.csv
+*.CSV
+*.png
+*.eng
+*.npz
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ipynb_checkpoints/
+
+# Editors / OS
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
