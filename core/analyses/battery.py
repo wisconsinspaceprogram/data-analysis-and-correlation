@@ -32,7 +32,7 @@ class BatteryDepletion(Analysis):
             ("End voltage", f"{v[-1]:.3f} V"),
             ("Lowest voltage", f"{np.min(v):.3f} V"),
             ("Drop (start - end)", f"{v[0] - v[-1]:.3f} V"),
-            ("Average rate (straight line fit)", f"{number(slope, 3)} V/h"),
+            ("Rate (straight line fit)", f"{number(slope, 3)} V/h"),
         ]
         plot = Plot(
             "Battery Voltage vs Elapsed Time", "Elapsed Time (s)", "Battery Voltage (V)",

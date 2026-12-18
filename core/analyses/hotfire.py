@@ -125,7 +125,7 @@ class Hotfire(Analysis):
             Param("cd", "Venturi discharge coefficient", 0.97, group="Performance"),
             Param("of_ratio", "O/F ratio", 1.0, help="Total mass flow = LOX mass flow x (1 + 1/OF). The notebook used 2 x LOX, which is OF = 1.",
                   group="Performance"),
-            Param("title_note", "Plot title note", "", "text", help="Put in the plot titles, like 'Hotfire Attempt #5'. Empty = burn number.", group="Plot"),
+            Param("title_note", "Plot title note", "", "text", help="Put in the plot titles, like 'Hotfire Attempt #5'. Empty = burn number.", group="Plot", per_file=True),
             Param("motor_name", "Motor name", "Flamingo-1", "text", group=".eng export"),
             Param("diameter_in", "Motor diameter [in]", 4.0, group=".eng export"),
             Param("length_in", "Motor length [in]", 3.0, group=".eng export"),
@@ -139,7 +139,7 @@ class Hotfire(Analysis):
         return find_hotfire_tests(dataset, values)
 
     def run(self, dataset, values, test_index=0):
-        tests = self.find_tests(dataset, values)
+        tests = self.tests_for(dataset, values)
         if not tests:
             raise AnalysisError(f"no burns found: the load cell is never above {values['threshold']} lbs for {values['consecutive']} samples in a row "
                                 f"for {values['min_duration']}-{values['max_duration']} s")

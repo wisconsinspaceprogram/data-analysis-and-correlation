@@ -122,12 +122,12 @@ class Venturi(Analysis):
             Param("edge_trim", "Samples left out at each end of a flow", 10, "int", group="Cd and Re"),
             Param("flows", "Measured mass flow per flow [kg/s]", flows_text(LOX_FLOWS), "text",
                   help="One per flow found, in order, separated by commas. The default is the notebook's 02-09-26 LOX venturi "
-                       f"(5 / t_eff x catch weights); its IPA venturi was {flows_text(IPA_FLOWS)}.", group="Cd and Re"),
+                       f"(5 / t_eff x catch weights); its IPA venturi was {flows_text(IPA_FLOWS)}.", group="Cd and Re", per_file=True),
             Param("d_inlet_in", "Inlet diameter [in]", 0.5, group="Cd and Re"),
-            Param("d_throat_in", "Throat diameter [in]", 9 / 32, help="The LOX venturi is 9/32 in (0.28125), the IPA venturi 5/16 in (0.3125)", group="Cd and Re"),
+            Param("d_throat_in", "Throat diameter [in]", 9 / 32, help="The LOX venturi is 9/32 in (0.28125), the IPA venturi 5/16 in (0.3125)", group="Cd and Re", per_file=True),
             Param("rho", "Water density [kg/m^3]", 998.2, group="Cd and Re"),
             Param("mu", "Water viscosity [Pa s]", 1.002e-3, group="Cd and Re"),
-            Param("label", "Name on the Cd-Re plot", name, "text", group="Cd and Re"),
+            Param("label", "Name on the Cd-Re plot", name, "text", group="Cd and Re", per_file=True),
         ]
 
     def _pressures(self, dataset, values):
@@ -155,7 +155,7 @@ class Venturi(Analysis):
     def run(self, dataset, values, test_index=0):
         from core.analyses.base import parse_floats
 
-        tests = self.find_tests(dataset, values)
+        tests = self.tests_for(dataset, values)
         if not tests:
             raise AnalysisError("no flows found, check the channels and the 'Finding flows' inputs")
         t = dataset.t
@@ -187,10 +187,10 @@ class Venturi(Analysis):
         trim = values["edge_trim"]
         tt, overview = thin(t, np.column_stack([pin, pth, pout]), t[0], t[-1], 6000)
         plots = [
-            Plot(f"{values['label']} Venturi Data", "Time (s)", "Pressure (psi)",
+            Plot(f"{values['label']}: Pressures", "Time (s)", "Pressure (psi)",
                  [Series("inlet", tt, overview[:, 0]), Series("throat", tt, overview[:, 1]), Series("outlet", tt, overview[:, 2]),
                   Series("flows found", np.array([t[x["core"][0]] for x in (s.info for s in tests)]), style="vline", color=(150, 150, 150))]),
-            Plot(f"{values['label']} Flow {test_index + 1}", "Time (s)", "Pressure (psi)",
+            Plot(f"{values['label']}: Flow {test_index + 1}", "Time (s)", "Pressure (psi)",
                  [Series("inlet", t[shown], pin[shown]), Series("throat", t[shown], pth[shown]), Series("outlet", t[shown], pout[shown]),
                   Series("averaged part", np.array([t[min(a + trim, b)], t[max(b - trim, a)]]), style="vline", color=(150, 150, 150))]),
             Plot("Cd vs Re", "Reynolds Number [-]", "Cd [-]", [Series(values["label"], np.array(res), np.array(cds), style="scatter")],

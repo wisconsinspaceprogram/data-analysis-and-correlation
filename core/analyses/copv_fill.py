@@ -39,7 +39,7 @@ class CopvFill(Analysis):
             Param("threshold", "Fill pressure threshold [psi]", 50.0, help="A fill is when the COPV pressure is above this", group="Finding fills"),
             Param("baseline_samples", "Baseline samples", 1000, "int", help="Samples before the fill that are averaged for the starting pressure", group="Finding fills"),
             Param("padding", "Samples shown around the fill", 100, "int", group="Plot"),
-            Param("title_note", "Plot title note", "", "text", help="Put in the plot titles, like 'Fill Attempt #1'. Empty = test number.", group="Plot"),
+            Param("title_note", "Plot title note", "", "text", help="Put in the plot titles, like 'Fill Attempt #1'. Empty = test number.", group="Plot", per_file=True),
         ]
 
     def find_tests(self, dataset, values):
@@ -51,7 +51,7 @@ class CopvFill(Analysis):
         return tests
 
     def run(self, dataset, values, test_index=0):
-        tests = self.find_tests(dataset, values)
+        tests = self.tests_for(dataset, values)
         if not tests:
             raise AnalysisError(f"no fills found: the COPV pressure is never above {values['threshold']} psi")
         a, b = tests[test_index].info["core"]

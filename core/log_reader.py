@@ -80,7 +80,8 @@ def parse_columns(titles):
     columns = []
     for title in titles:
         title = title.strip()
-        found = re.match(r"(.*?)\s*\[(.*)\]$", title)
+        # pandas writes a second 'combustion chamber [c]' column as 'combustion chamber [c].1'
+        found = re.match(r"(.*?)\s*\[(.*)\](?:\.\d+)?$", title)
         name, unit = (found[1], normalize_unit(found[2])) if found else (title, "")
         name = pretty_name(name) or f"Column {len(columns) + 1}"
         # Two sensors can have the same location and unit, like two thermocouples on the chamber
@@ -497,10 +498,10 @@ def thin(t, v, t0, t1, points):
     return _min_max(t, v, np.flatnonzero(np.diff(slot, prepend=slot[0] - 1)))
 
 
-def _find_gaps(t, in_pairs=False):
-    """Times where the data stops for longer than GAP_SECONDS. Summary rows come in pairs (start and end of
+def _find_gaps(t, in_pairs=False, seconds=GAP_SECONDS):
+    """Times where the data stops for longer than `seconds`. Summary rows come in pairs (start and end of
     a group), so there only the step from one pair to the next counts."""
-    after = np.flatnonzero(np.diff(t) > GAP_SECONDS) + 1
+    after = np.flatnonzero(np.diff(t) > seconds) + 1
     if in_pairs:
         after = after[after % 2 == 0]
     return t[after - 1]
@@ -748,7 +749,9 @@ def load_ecu_sensors(files, t0, t1, points=3000):
         v = np.concatenate([p[1] for p in parts])
         order = np.argsort(t, kind="stable")
         t, v = t[order], v[order]
-        gaps = _find_gaps(t)
+        # The ECU sends these every few seconds, so a gap is a stop of several times the usual spacing
+        usual = float(np.median(np.diff(t))) if len(t) > 1 else 0.0
+        gaps = _find_gaps(t, seconds=max(GAP_SECONDS, 5 * usual))
         a = max(0, np.searchsorted(t, t0) - 1)
         b = np.searchsorted(t, t1, side="right") + 1
         t, v = t[a:b], v[a:b]

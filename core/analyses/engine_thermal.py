@@ -12,6 +12,7 @@ from core.fitting import fit_exponential_rise
 from core.log_reader import POSSIBLE
 
 T0_CHOICES = ["Mean before the burn", "Fit it"]
+COLORS = [(31, 119, 180), (214, 39, 40), (44, 160, 44), (255, 127, 14), (148, 103, 189), (23, 190, 207), (227, 119, 194), (140, 86, 75)]
 ENGINE_WORDS = (["chamber"], ["nozzle"], ["engine"], ["throat"], ["injector"], ["tca"], ["wall"])
 
 
@@ -40,7 +41,7 @@ class EngineThermal(Analysis):
             Param("start_offset", "Fit from t = [s]", 0.0, group="Fit", help="Leave out the start of the burn, like an ignition spike"),
             Param("extra_after", "Fit until [s] after the burn ends", 0.0, group="Fit",
                   help="0 = the end of the burn. More keeps fitting while the engine soaks after shutdown."),
-            Param("title_note", "Plot title note", "", "text", group="Plot"),
+            Param("title_note", "Plot title note", "", "text", group="Plot", per_file=True),
         ]
 
     def find_tests(self, dataset, values):
@@ -49,7 +50,7 @@ class EngineThermal(Analysis):
     def run(self, dataset, values, test_index=0):
         if not values["channels"]:
             raise AnalysisError("pick at least one temperature to fit")
-        tests = self.find_tests(dataset, values)
+        tests = self.tests_for(dataset, values)
         if not tests:
             raise AnalysisError(f"no burns found: the load cell is never above {values['threshold']} lbs for {values['consecutive']} samples in a row "
                                 f"for {values['min_duration']}-{values['max_duration']} s")
@@ -96,16 +97,17 @@ class EngineThermal(Analysis):
         table = [["Channel", "T0 [C]", "C [C]", "a [1/s]", "tau = 1/a [s]", "T0 + C [C]", "R^2", "RMSE [C]", "Points"]]
         data_series, residual_series = [], []
         tf = np.linspace(fit_from, fit_to, 400)
-        for channel, fit in fits.items():
+        for n, (channel, fit) in enumerate(fits.items()):
             y = dataset.column(channel).astype(float)
             y = np.where((y < low) | (y > high), np.nan, y)
             name = channel.removesuffix(" [C]")
+            color = COLORS[n % len(COLORS)]
             table.append([name, f"{number(fit.T0)} +- {number(fit.se_T0, 2)}" if fit.T0_fitted else f"{number(fit.T0)} (held)",
                           f"{number(fit.C)} +- {number(fit.se_C, 2)}", f"{number(fit.a)} +- {number(fit.se_a, 2)}", number(fit.tau),
                           number(fit.T_inf), f"{fit.r2:.4f}", number(fit.rmse, 3), str(fit.n)])
-            data_series.append(Series(name, t_burn[shown], y[shown]))
-            data_series.append(Series(f"{name} fit", tf, fit(tf), style="dashed"))
-            residual_series.append(Series(name, t_burn[in_fit], y[in_fit] - fit(t_burn[in_fit])))
+            data_series.append(Series(name, t_burn[shown], y[shown], color=color))
+            data_series.append(Series(f"{name} fit", tf, fit(tf), style="dashed", color=tuple(int(c * 0.6) + 100 for c in color)))
+            residual_series.append(Series(name, t_burn[in_fit], y[in_fit] - fit(t_burn[in_fit]), color=color))
 
         plots = [
             Plot("Engine Temperatures and Fits" + suffix, "Time since burn start [s]", "Temperature [C]",

@@ -27,6 +27,7 @@ class Param:
     keywords: tuple = ()  # for channel / channels: keyword sets to pick the default channel with
     group: str = ""  # heading in the form
     optional: bool = False  # a channel that may be left empty
+    per_file: bool = False  # the GUI remembers the last value for each data file, not for the analysis (like a test's name)
 
 
 @dataclass
@@ -85,6 +86,14 @@ class Analysis:
 
     def find_tests(self, dataset, values):
         return []
+
+    def tests_for(self, dataset, values):
+        """find_tests, remembered for the last dataset and inputs, so picking another test doesn't search again"""
+        key = (id(dataset), str(dataset.path), len(dataset.time), repr(sorted(values.items())))
+        if getattr(self, "_tests_key", None) != key:
+            self._tests = self.find_tests(dataset, values)
+            self._tests_key = key
+        return self._tests
 
     def run(self, dataset, values, test_index=0) -> Result:
         raise NotImplementedError

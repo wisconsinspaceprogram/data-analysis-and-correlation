@@ -1,0 +1,5 @@
+dearpygui>=2.1
+numpy>=2.0
+scipy>=1.13
+matplotlib>=3.9
+pytest>=8.0
