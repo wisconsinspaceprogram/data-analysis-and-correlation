@@ -39,6 +39,7 @@ class EngineThermal(Analysis):
             *shared[1:],
             Param("t0_mode", "T0", T0_CHOICES[0], "choice", choices=T0_CHOICES, group="Fit",
                   help="Mean before the burn uses the 'Baseline samples' before t = 0"),
+            Param("baseline_samples", "Baseline samples", 1000, "int", help="Samples before the burn averaged for T0", group="Fit"),
             Param("start_offset", "Fit from t = [s]", 0.0, group="Fit", help="Leave out the start of the burn, like an ignition spike"),
             Param("extra_after", "Fit until [s] after the burn ends", 0.0, group="Fit",
                   help="0 = the end of the burn. More keeps fitting while the engine soaks after shutdown."),

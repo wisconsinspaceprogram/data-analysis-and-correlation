@@ -71,7 +71,9 @@ def tmp_out(tmp_path_factory):
 @needs(HOTFIRE_RUN2)
 def test_hotfire_matches_notebook(tmp_out):
     combined = combine.combine_logs(combine.daq_logs_in(HOTFIRE_RUN2), tmp_out / "run2.csv")
-    data, values, result = run("Hotfire", combined, {"thrust_multiplier": 2.0})
+    # Set up like the notebook: nothing zeroed, its venturi Cd, and the IPA flow = the LOX flow (O/F 1)
+    data, values, result = run("Hotfire", combined, {"zero_offsets": False, "cd": 0.97, "ipa_venturi_inlet": "",
+                                                    "ipa_venturi_throat": "", "assumed_of": 1.0})
 
     # Burns found the same way as the notebook's split_tests
     original = original_functions(ROOT / "Hotfire Analysis" / "Hotfire Analysis.ipynb")
@@ -82,12 +84,13 @@ def test_hotfire_matches_notebook(tmp_out):
     assert [(t["core_indices"][0], t["core_indices"][-1]) for t in theirs] == [t["core"] for t in ours]
     assert [(t["padded_indices"][0], t["padded_indices"][-1]) for t in theirs] == [t["padded"] for t in ours]
 
-    # The notebook printed: burn time 7.380 s, average thrust 4533.4 N, total impulse 33456 N-s, Isp 274 s
-    # (with the thrust doubled). We integrate the thrust (trapezoid rule) instead of mean x time, so 0.5% is allowed.
+    # The notebook printed: burn time 7.380 s, average thrust 4533.4 N, total impulse 33456 N-s, Isp 274 s, all with
+    # the thrust doubled, which was a mistake (the load cell reads the full thrust). We integrate the thrust
+    # (trapezoid rule) instead of mean x time, so 0.5 % is allowed.
     assert summary_number(result, "Burn time") == pytest.approx(7.380, abs=0.001)
-    assert summary_number(result, "Average thrust") == pytest.approx(4533.4, rel=0.005)
-    assert summary_number(result, "Total impulse") == pytest.approx(33456, rel=0.005)
-    assert summary_number(result, "Specific impulse") == pytest.approx(274, abs=1.5)
+    assert summary_number(result, "Average thrust (whole burn)") == pytest.approx(4533.4 / 2, rel=0.005)
+    assert summary_number(result, "Total impulse") == pytest.approx(33456 / 2, rel=0.005)
+    assert summary_number(result, "Isp (whole burn)") == pytest.approx(274 / 2, abs=1)
 
 
 @needs(LOX_BOILOFF)

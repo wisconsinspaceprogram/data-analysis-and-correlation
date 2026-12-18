@@ -294,10 +294,12 @@ def _on_run(sender=None, app_data=None, user_data=None, test_index=None):
             dpg.configure_item("an_test_group", show=bool(labels))
         _status("Running...")
         result = _analysis.run(_dataset, values, index)
+        # Only what differs from the defaults is remembered, so a changed default reaches everyone who left it alone
         memory = _memory.setdefault(_analysis.name, {})
         per_file = {p.key for p in _params if p.per_file}
-        memory["values"] = {k: v for k, v in raw.items() if k not in per_file}
-        memory.setdefault("files", {})[str(_dataset.path)] = {k: v for k, v in raw.items() if k in per_file}
+        changed = {p.key for p in _params if values.get(p.key) != p.default}
+        memory["values"] = {k: v for k, v in raw.items() if k not in per_file and k in changed}
+        memory.setdefault("files", {})[str(_dataset.path)] = {k: v for k, v in raw.items() if k in per_file and k in changed}
         settings.put("analysis_values", _memory)
         _result = result
         with dpg.mutex():

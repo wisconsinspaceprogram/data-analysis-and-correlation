@@ -50,12 +50,37 @@ Plots are drawn in the app. Each one has **Save PNG...** (matplotlib), and there
 
 | Analysis | Source | Notes |
 |---|---|---|
-| Hotfire | `Hotfire Analysis.ipynb` | Burn splitting, thrust, impulse, mass flow, Isp. Exports a RASP `.eng` file and a thrust curve CSV. |
+| Hotfire | `Hotfire Analysis.ipynb` | Burn splitting, thrust, impulse, LOX and IPA mass flows, measured O/F, Isp, and c*, C_F and Isp efficiencies for the chosen engine. Exports a RASP `.eng` file, a thrust curve CSV and a performance CSV. |
 | Engine thermal correlation | new | Fits `T = T0 + C(1 - exp(-a t))` to each chosen thermocouple. t = 0 is the start of the burn found by the hotfire splitting. |
 | COPV fill | `COPV Fill Correlation.ipynb` | Fill splitting, COPV pressure and temperature. |
 | LOX boiloff | `LOX Boiloff.ipynb` | A faithful port; see the notes below. |
 | Venturi water flow | `Venturi Water Flow Analysis.ipynb` | Finds each flow and computes Cd and Re. Enter the measured mass flows for each dataset. Use **Keep these points** to compare venturis on one Cd–Re plot. |
 | Battery depletion | `Battery_Depletion.py` | ECU battery voltage from an ECU_RX log. |
+
+### Hotfire performance
+
+Pick the engine the data came from (Flamingo-1 was fired on 3-29-26; Flamingo-2 is next). The engines and
+their geometry are in `core/engines.py`, taken from the system-model repo. Flamingo-1 has the same throat,
+chamber diameter and nozzle as Flamingo-2; its chamber is 0.25 in longer.
+
+- **Zeroing:** the load cell, the chamber pressure and both venturi pressure drops are zeroed. The offset is
+  what each one reads between 5 s and 1 s before the burn, while the lines are pressurized and nothing is
+  flowing. On 3-29-26 these offsets were -9.8 lbs, -0.8 psi, -3.8 psi and -4.2 psi. The venturi offsets alone
+  change the mass flows by 6-8 %. The venturi Cd values were found from the water flows with zeroed
+  pressures too.
+- **Mass flows:** both venturis use `m = Cd A sqrt(2 rho dP)`. The Cd defaults are the means from the
+  02-09-26 water flows: 0.964 for LOX and 0.989 for IPA. If there is no IPA venturi, an assumed O/F is used.
+- **Averaging:** the performance numbers are averages over the steady part of the burn. By default that
+  leaves out the first 1 s and the last 0.75 s.
+- **Efficiencies:** the chamber PT is gauge, so the ambient pressure is added. Then:
+  - measured `c* = Pc A_t / mdot` and measured `C_F = F / (Pc A_t)`;
+  - c* efficiency = measured c* / CEA c*, and C_F efficiency = measured C_F / CEA C_F;
+  - Isp efficiency is the product of the two.
+  CEA is looked up at the measured O/F: either the total O/F, or with the film cooling IPA taken out, using
+  the injector's core and film hole areas.
+- **CEA table:** `core/data/cea_lox_ipa.json` holds shifting-equilibrium values for expansion ratio 5 and
+  contraction ratio 7.09. It was made by `tools/make_cea_table.py`, which needs rocketcea, so Python 3.12.
+  Interpolated values are within 0.1 % of CEA. Remake it if an engine's nozzle changes.
 
 ### Exponential fit
 
@@ -78,8 +103,9 @@ The raw data is still plotted.
   - The `.eng` points start after t = 0 and end at zero thrust.
   - Impulse uses the trapezoid rule.
   - `g0 = 9.80665`.
-  - The thrust multiplier defaults to 1. The notebook effectively doubled the thrust. Check
-    this input against your load cell setup.
+  - No thrust x 2. The notebook doubled the average thrust, impulse and Isp; the load cell reads the full thrust.
+  - The IPA flow is measured with the IPA venturi. The notebook assumed it equals the LOX flow.
+  - The sensors are zeroed before the burn, and the venturi Cd values come from the water flows.
 - **Battery**: garbled ECU lines, where two messages ran together, are rejected. The old parser
   read some of them as 8.0 V.
 - **COPV fill**: a fill still in progress at the end of the data is kept as a test.
@@ -102,9 +128,12 @@ core/log_reader.py      reads DAQ, combined, ECU and plain CSVs
 core/combine.py         combines rolled-over DAQ logs
 core/dataset.py         loads a file or folder for an analysis
 core/fitting.py         exponential rise fit
+core/engines.py         engine geometry (Flamingo-1, Flamingo-2)
+core/cea.py             LOX/IPA CEA table lookup (core/data/cea_lox_ipa.json)
 core/plot_export.py     matplotlib PNG export
 core/analyses/          one module per analysis
 tests/                  pytest suite
+tools/make_cea_table.py rebuilds the CEA table (Python 3.12 + rocketcea)
 ```
 
 To add an analysis, subclass `core.analyses.base.Analysis`, declare its `params` and

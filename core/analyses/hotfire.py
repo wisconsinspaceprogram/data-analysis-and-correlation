@@ -1,4 +1,5 @@
-"""Hotfire: thrust, pressures, LOX mass flow, impulse and Isp of each burn. From 'Hotfire Analysis/Hotfire Analysis.ipynb'.
+"""Hotfire: thrust, pressures, mass flows, impulse, Isp and the c* / C_F efficiencies of each burn.
+From 'Hotfire Analysis/Hotfire Analysis.ipynb', without its thrust x 2 (the load cell reads the full thrust).
 
 The burns are found from the load cell (split_hotfire_tests), which the engine thermal correlation uses too.
 """
@@ -8,8 +9,11 @@ from datetime import datetime
 
 import numpy as np
 
-from core.analyses.base import Analysis, AnalysisError, Export, Param, Plot, Result, Series, Test, baseline, number, window
+from core.analyses.base import Analysis, AnalysisError, Export, Param, Plot, Result, Series, Test, number, window
+from core.cea import SEPARATION_RATIO
+from core.cea import table as cea_table
 from core.dataset import find_channel
+from core.engines import DEFAULT_ENGINE, ENGINES
 
 N_PER_LBF = 4.44822162
 PA_PER_PSI = 6894.757293168
@@ -72,13 +76,12 @@ def hotfire_params(labels):
     return [
         Param("thrust", "Thrust (load cell)", find_channel(labels, ["lbs", "lbf"], ["chamber"], ["load"], ["thrust"], []), "channel",
               units=["lbs", "lbf"], group="Channels"),
-        Param("threshold", "Load cell threshold [lbs]", 200.0, help="On the raw load cell reading, before the thrust multiplier", group="Finding burns"),
+        Param("threshold", "Load cell threshold [lbs]", 200.0, help="On the load cell reading as recorded (not zeroed)", group="Finding burns"),
         Param("hysteresis", "Hysteresis [lbs]", 150.0, help="A burn ends below threshold - hysteresis", group="Finding burns"),
         Param("consecutive", "Samples in a row above threshold", 10, "int", group="Finding burns"),
         Param("min_duration", "Shortest burn [s]", 0.5, group="Finding burns"),
         Param("max_duration", "Longest burn [s]", 15.0, group="Finding burns"),
         Param("padding_s", "Time shown around the burn [s]", 1.0, group="Finding burns"),
-        Param("baseline_samples", "Baseline samples", 1000, "int", help="Samples before the burn averaged for the baselines", group="Finding burns"),
     ]
 
 
@@ -94,13 +97,25 @@ def find_hotfire_tests(dataset, values):
     return tests
 
 
+MR_BASES = ["Total (core + film IPA)", "Core only (film IPA taken out)"]
+
+
+def venturi_flow(inlet, throat, offset, throat_in, cd, rho):
+    """Mass flow [kg/s] from a venturi's inlet and throat pressures [psi]: Cd A sqrt(2 rho dP), with the zero
+    offset of dP [psi] taken out. NaN where the pressure drop is negative."""
+    dp = (inlet - throat - offset) * PA_PER_PSI
+    area = np.pi * (throat_in * M_PER_IN / 2) ** 2
+    with np.errstate(invalid="ignore"):
+        return cd * area * np.sqrt(2 * rho * dp), dp
+
+
 class Hotfire(Analysis):
     name = "Hotfire"
     uses_tests = True
     description = (
-        "Finds each burn from the load cell and computes thrust, impulse, the LOX mass flow from the venturi "
-        "(m = Cd A sqrt(2 rho dP)), total mass flow from the O/F ratio, and Isp. Exports the thrust curve as a "
-        "RASP .eng file (OpenRocket) and as a CSV."
+        "Finds each burn from the load cell. Computes thrust, impulse, the LOX and IPA mass flows from the venturis "
+        "(m = Cd A sqrt(2 rho dP)), the measured O/F, Isp, and the c*, C_F and Isp efficiencies against CEA for the "
+        "chosen engine. Exports the thrust curve as a RASP .eng file (OpenRocket) and as a CSV."
     )
 
     def params(self, dataset):
@@ -109,24 +124,45 @@ class Hotfire(Analysis):
         return [
             *hotfire_params(labels)[:1],
             Param("chamber", "Chamber pressure", find_channel(labels, psi, ["combustion", "chamber"], ["chamber"]), "channel", units=psi, group="Channels"),
-            Param("lox_manifold", "LOX manifold", find_channel(labels, psi, ["lox", "manifold"]), "channel", units=psi, optional=True, group="Channels"),
-            Param("lox_tank", "LOX tank", find_channel(labels, psi, ["lox", "tank"]), "channel", units=psi, optional=True, group="Channels"),
-            Param("ipa_manifold", "IPA manifold", find_channel(labels, psi, ["ipa", "manifold"], ["ipa", "tank"]), "channel", units=psi, optional=True,
-                  help="The notebook plotted this column as 'IPA tank'", group="Channels"),
             Param("venturi_inlet", "LOX venturi inlet", find_channel(labels, psi, ["lox", "venturi", "inlet"]), "channel", units=psi, group="Channels"),
             Param("venturi_throat", "LOX venturi throat", find_channel(labels, psi, ["lox", "venturi", "throat"]), "channel", units=psi, group="Channels"),
+            Param("ipa_venturi_inlet", "IPA venturi inlet", find_channel(labels, psi, ["ipa", "venturi", "inlet"]), "channel", units=psi, optional=True,
+                  help="Leave both IPA venturi channels empty to use the assumed O/F instead", group="Channels"),
+            Param("ipa_venturi_throat", "IPA venturi throat", find_channel(labels, psi, ["ipa", "venturi", "throat"]), "channel", units=psi, optional=True,
+                  group="Channels"),
+            Param("lox_manifold", "LOX manifold", find_channel(labels, psi, ["lox", "manifold"]), "channel", units=psi, optional=True, group="Channels"),
+            Param("ipa_manifold", "IPA manifold", find_channel(labels, psi, ["ipa", "manifold"], ["ipa", "tank"]), "channel", units=psi, optional=True,
+                  help="The notebook plotted this column as 'IPA tank'", group="Channels"),
+            Param("lox_tank", "LOX tank", find_channel(labels, psi, ["lox", "tank"]), "channel", units=psi, optional=True, group="Channels"),
             *hotfire_params(labels)[1:],
-            Param("thrust_multiplier", "Thrust multiplier", 1.0,
-                  help="Multiplies the load cell thrust everywhere (plots, impulse, Isp, exports). The notebook doubled the "
-                       "thrust for its average thrust, impulse and Isp only (not the plots or the .eng file): set 2 to get its numbers.",
-                  group="Performance"),
-            Param("throat_in", "LOX venturi throat diameter [in]", 9 / 32, group="Performance"),
-            Param("rho_lox", "LOX density [kg/m^3]", 1152.0, group="Performance"),
-            Param("cd", "Venturi discharge coefficient", 0.97, group="Performance"),
-            Param("of_ratio", "O/F ratio", 1.0, help="Total mass flow = LOX mass flow x (1 + 1/OF). The notebook used 2 x LOX, which is OF = 1.",
-                  group="Performance"),
+            Param("engine", "Engine", DEFAULT_ENGINE, "choice", choices=list(ENGINES), per_file=True, group="Engine",
+                  help="Gives the throat area and nozzle for c* and C_F. Flamingo-1 was fired on 3-29-26."),
+            Param("ambient_psia", "Ambient pressure [psia]", 14.696, group="Engine",
+                  help="Added to the (gauge) chamber pressure, and the back-pressure for C_F"),
+            Param("mr_basis", "O/F for the CEA lookup", MR_BASES[0], "choice", choices=MR_BASES, group="Engine",
+                  help="Core only takes the film cooling flow out of the IPA venturi flow, split by the injector's "
+                       "core and film hole CdA (same manifold pressure)"),
+            Param("zero_offsets", "Zero the sensors before the burn", True, "bool", group="Zeroing",
+                  help="Subtracts what the load cell, chamber pressure and venturi pressure drops read before the burn "
+                       "(lines pressurized, nothing flowing). Tank, manifold and venturi pressures are plotted as read."),
+            Param("zero_from_s", "Zero window starts [s before the burn]", 5.0, group="Zeroing"),
+            Param("zero_to_s", "Zero window ends [s before the burn]", 1.0, group="Zeroing",
+                  help="End it before the valves open"),
+            Param("skip_start", "Leave out at the burn start [s]", 1.0, group="Averaging",
+                  help="The O/F, c*, C_F and Isp efficiencies are averaged over the steady part of the burn"),
+            Param("skip_end", "Leave out at the burn end [s]", 0.75, group="Averaging"),
+            Param("throat_in", "LOX venturi throat diameter [in]", 9 / 32, group="Mass flow"),
+            Param("cd", "LOX venturi Cd", 0.964, group="Mass flow",
+                  help="Mean of the 6 LOX venturi water flows of 02-09-26 (0.93-0.99). The notebook used 0.97."),
+            Param("rho_lox", "LOX density [kg/m^3]", 1152.0, group="Mass flow"),
+            Param("ipa_throat_in", "IPA venturi throat diameter [in]", 5 / 16, group="Mass flow"),
+            Param("ipa_cd", "IPA venturi Cd", 0.989, group="Mass flow",
+                  help="Mean of the 2 IPA venturi water flows of 02-09-26 (0.96-1.02)"),
+            Param("rho_ipa", "IPA density [kg/m^3]", 786.0, group="Mass flow"),
+            Param("assumed_of", "Assumed O/F without an IPA venturi", 1.0, group="Mass flow",
+                  help="Only used when the IPA venturi channels are left empty: IPA flow = LOX flow / O/F"),
             Param("title_note", "Plot title note", "", "text", help="Put in the plot titles, like 'Hotfire Attempt #5'. Empty = burn number.", group="Plot", per_file=True),
-            Param("motor_name", "Motor name", "Flamingo-1", "text", group=".eng export"),
+            Param("motor_name", "Motor name", "", "text", help="Empty = the engine's name", group=".eng export"),
             Param("diameter_in", "Motor diameter [in]", 4.0, group=".eng export"),
             Param("length_in", "Motor length [in]", 3.0, group=".eng export"),
             Param("hardware_kg", "Hardware mass [kg]", 20.0, help="Total mass = propellant + this (the notebook's rough 20 kg)", group=".eng export"),
@@ -143,98 +179,222 @@ class Hotfire(Analysis):
         if not tests:
             raise AnalysisError(f"no burns found: the load cell is never above {values['threshold']} lbs for {values['consecutive']} samples in a row "
                                 f"for {values['min_duration']}-{values['max_duration']} s")
+        if values["engine"] not in ENGINES:
+            raise AnalysisError(f"unknown engine {values['engine']!r}")
+        engine = ENGINES[values["engine"]]
+        cea = cea_table()
         test = tests[test_index].info
         a, b = test["core"]
         pa, pb = test["padded"]
         t = dataset.t
         core = slice(a, b + 1)
         shown = window(len(t), pa, pb)
+        notes = []
 
-        lc = dataset.column(values["thrust"])
-        thrust = lc * N_PER_LBF * values["thrust_multiplier"]  # [N]
-        chamber = dataset.column(values["chamber"])
-        dp = (dataset.column(values["venturi_inlet"]) - dataset.column(values["venturi_throat"])) * PA_PER_PSI
-        area = np.pi * (values["throat_in"] * M_PER_IN / 2) ** 2
-        with np.errstate(invalid="ignore"):
-            mdot_lox = values["cd"] * area * np.sqrt(2 * values["rho_lox"] * dp)  # nan where the pressure drop is negative
-        mdot_total = mdot_lox * (1 + 1 / values["of_ratio"])
+        lc = dataset.column(values["thrust"]).astype(float)
+        chamber = dataset.column(values["chamber"]).astype(float)
+        lox_in, lox_th = dataset.column(values["venturi_inlet"]), dataset.column(values["venturi_throat"])
+        has_ipa = bool(values.get("ipa_venturi_inlet") and values.get("ipa_venturi_throat"))
+        if bool(values.get("ipa_venturi_inlet")) != bool(values.get("ipa_venturi_throat")):
+            notes.append("Only one of the IPA venturi channels is picked, so the assumed O/F is used for the IPA flow.")
+        if has_ipa:
+            ipa_in, ipa_th = dataset.column(values["ipa_venturi_inlet"]), dataset.column(values["ipa_venturi_throat"])
 
+        # Zero offsets: what the sensors read with nothing burning or flowing, just before the burn
+        offsets = {"lc": 0.0, "pc": 0.0, "lox_dp": 0.0, "ipa_dp": 0.0}
+        zero = (t >= t[a] - values["zero_from_s"]) & (t <= t[a] - values["zero_to_s"])
+        if values["zero_offsets"]:
+            if values["zero_from_s"] <= values["zero_to_s"] or np.count_nonzero(zero) < 5:
+                notes.append(f"The zero window ({values['zero_from_s']:g} s to {values['zero_to_s']:g} s before the burn) has fewer than 5 samples, "
+                             "so the sensors are not zeroed.")
+            else:
+                offsets["lc"] = float(np.nanmean(lc[zero]))
+                offsets["pc"] = float(np.nanmean(chamber[zero]))
+                offsets["lox_dp"] = float(np.nanmean(lox_in[zero] - lox_th[zero]))
+                if has_ipa:
+                    offsets["ipa_dp"] = float(np.nanmean(ipa_in[zero] - ipa_th[zero]))
+
+        thrust = (lc - offsets["lc"]) * N_PER_LBF  # [N]
+        pc_gauge = chamber - offsets["pc"]  # [psig]
+        pc_abs = (pc_gauge + values["ambient_psia"]) * PA_PER_PSI  # [Pa]
+        p_amb = values["ambient_psia"] * PA_PER_PSI
+        mdot_lox, dp_lox = venturi_flow(lox_in, lox_th, offsets["lox_dp"], values["throat_in"], values["cd"], values["rho_lox"])
+        if has_ipa:
+            mdot_ipa, dp_ipa = venturi_flow(ipa_in, ipa_th, offsets["ipa_dp"], values["ipa_throat_in"], values["ipa_cd"], values["rho_ipa"])
+        else:
+            if values["assumed_of"] <= 0:
+                raise AnalysisError("the assumed O/F must be above 0")
+            mdot_ipa, dp_ipa = mdot_lox / values["assumed_of"], None
+            notes.append(f"No IPA venturi: the IPA flow is the LOX flow / {values['assumed_of']:g} (assumed O/F), so the O/F and efficiencies "
+                         "depend on that guess.")
+        mdot_total = mdot_lox + mdot_ipa
+
+        # Whole burn
         tc = t[core]
         burn_time = tc[-1] - tc[0]
         impulse = float(np.trapezoid(thrust[core], tc))
-        flow = np.nan_to_num(mdot_total[core], nan=0.0)  # no flow where the pressure drop is negative
+        flow = np.nan_to_num(mdot_total[core], nan=0.0)  # no flow where a pressure drop is negative
         propellant = float(np.trapezoid(flow, tc))
         lox_used = float(np.trapezoid(np.nan_to_num(mdot_lox[core], nan=0.0), tc))
-        isp = impulse / (propellant * G0) if propellant > 0 else float("nan")
-        negative = int(np.sum(~(dp[core] >= 0)))
+        ipa_used = float(np.trapezoid(np.nan_to_num(mdot_ipa[core], nan=0.0), tc))
+        isp_burn = impulse / (propellant * G0) if propellant > 0 else float("nan")
+        for name, dp in (("LOX", dp_lox), ("IPA", dp_ipa)):
+            if dp is not None and (negative := int(np.sum(~(dp[core] >= 0)))):
+                notes.append(f"The {name} venturi pressure drop is negative for {negative} samples of the burn; its mass flow is taken as 0 there.".replace("1 samples", "1 sample"))
 
+        # Steady part of the burn: performance and efficiencies
+        s0, s1 = tc[0] + values["skip_start"], tc[-1] - values["skip_end"]
+        steady = (t >= s0) & (t <= s1)
+        steady[:a] = steady[b + 1:] = False
+        if np.count_nonzero(steady) < 3:
+            raise AnalysisError(f"the averaging window is empty: the burn is {burn_time:.2f} s long, and {values['skip_start']:g} s + "
+                                f"{values['skip_end']:g} s are left out")
+        F = float(np.nanmean(thrust[steady]))
+        pc = float(np.nanmean(pc_abs[steady]))
+        m_lox = float(np.nanmean(mdot_lox[steady]))
+        m_ipa = float(np.nanmean(mdot_ipa[steady]))
+        m_total = m_lox + m_ipa
+        of_total = m_lox / m_ipa
+        core_only = values["mr_basis"] == MR_BASES[1]
+        of_core = m_lox / (m_ipa * (1 - engine.film_fraction))
+        of_cea = of_core if core_only else of_total
+        At = engine.throat_area
+        cstar = pc * At / m_total
+        cf = F / (pc * At)
+        isp = F / (m_total * G0)
+        cstar_ideal = cea.cstar(pc, of_cea)
+        cf_ideal = cea.cf(pc, of_cea, p_amb)
+        isp_ideal = cstar_ideal * cf_ideal / G0
+        eta_cstar, eta_cf = cstar / cstar_ideal, cf / cf_ideal
+        notes += [f"CEA: {problem}." for problem in cea.check(pc, of_cea)]
+        if abs(engine.contraction_ratio - cea.contraction_ratio) > 0.01 or engine.expansion_ratio != cea.expansion_ratio:
+            notes.append(f"The CEA table is for expansion ratio {cea.expansion_ratio:g} and contraction ratio {cea.contraction_ratio:.2f}, but "
+                         f"{engine.name} has {engine.expansion_ratio:g} and {engine.contraction_ratio:.2f}: remake it with tools/make_cea_table.py.")
+        if cea.may_separate(pc, of_cea, p_amb):
+            notes.append(f"The ideal nozzle exit pressure ({cea.exit_pressure(pc, of_cea) / PA_PER_PSI:.1f} psia) is below "
+                         f"{SEPARATION_RATIO:g} x ambient: the flow may separate in the nozzle, so the ideal C_F is not reliable.")
+        if eta_cstar > 1 or eta_cf > 1:
+            notes.append("An efficiency is above 1: check the sensor zeroing, the venturi Cd values and the engine.")
+
+        # Efficiencies sample by sample, over the burn (noisy, mostly to see whether they hold steady)
+        with np.errstate(invalid="ignore", divide="ignore"):
+            of_t = mdot_lox[core] / mdot_ipa[core] / ((1 - engine.film_fraction) if core_only else 1)
+            pc_t = pc_abs[core]
+            ok = np.isfinite(of_t) & np.isfinite(pc_t) & (mdot_total[core] > 0)
+            pc_l = np.clip(pc_t, cea.pc[0], cea.pc[-1])
+            of_l = np.clip(np.nan_to_num(of_t, nan=1.0), cea.mr[0], cea.mr[-1])
+            eta_cstar_t = np.where(ok, pc_t * At / mdot_total[core] / cea._get("cstar", pc_l, of_l), np.nan)
+            eta_cf_t = np.where(ok, thrust[core] / (pc_t * At) / (cea._get("cf_vac", pc_l, of_l) - cea.expansion_ratio * p_amb / pc_l), np.nan)
+
+        motor = re.sub(r"\s+", "-", (values["motor_name"] or engine.name).strip()) or "Motor"
         note = values["title_note"] or f"Burn {test_index + 1}"
         date = dataset.date()
-        suffix = f" - {note}" + (f" - {date}" if date else "")
+        suffix = f" - {engine.name} {note}" + (f" - {date}" if date else "")
         xlabel = "Time since dataset start [s]"
 
         summary = [
+            ("Engine", f"{engine.name} (throat {engine.throat_d_in:g} in, expansion ratio {engine.expansion_ratio:g})"),
             ("Burn", f"{test_index + 1} of {len(tests)}"),
             ("Start", f"{tc[0]:,.2f} s" + (f" ({dataset.clock(tc[0])})" if dataset.has_clock else "")),
             ("Burn time", f"{burn_time:.3f} s"),
-            ("Average thrust", f"{impulse / burn_time:,.1f} N ({impulse / burn_time / N_PER_LBF:,.1f} lbf)"),
-            ("Peak thrust", f"{np.nanmax(thrust[core]):,.1f} N"),
             ("Total impulse", f"{impulse:,.0f} N-s"),
-            ("Average chamber pressure", f"{np.nanmean(chamber[core]):,.1f} psi"),
-            ("Peak chamber pressure", f"{np.nanmax(chamber[core]):,.1f} psi"),
-            ("Average LOX mass flow", f"{lox_used / burn_time:.4f} kg/s"),
-            ("Average total mass flow", f"{propellant / burn_time:.4f} kg/s"),
-            ("Propellant used", f"{propellant:.3f} kg"),
-            ("Specific impulse", f"{number(isp, 4)} s"),
-            ("Load cell before burn", f"{number(baseline(lc, a, values['baseline_samples']))} lbs (not subtracted)"),
-            ("Chamber pressure before burn", f"{number(baseline(chamber, a, values['baseline_samples']))} psi"),
+            ("Average thrust (whole burn)", f"{impulse / burn_time:,.1f} N ({impulse / burn_time / N_PER_LBF:,.1f} lbf)"),
+            ("Peak thrust", f"{np.nanmax(thrust[core]):,.1f} N ({np.nanmax(thrust[core]) / N_PER_LBF:,.1f} lbf)"),
+            ("Propellant used", f"{propellant:.3f} kg (LOX {lox_used:.3f}, IPA {ipa_used:.3f})"),
+            ("Isp (whole burn)", f"{number(isp_burn, 4)} s"),
+            ("Averaged over", f"{s0 - tc[0]:.2f} s to {s1 - tc[0]:.2f} s into the burn"),
+            ("Thrust", f"{F:,.1f} N ({F / N_PER_LBF:,.1f} lbf)"),
+            ("Chamber pressure", f"{pc / PA_PER_PSI - values['ambient_psia']:,.1f} psig ({pc / PA_PER_PSI:,.1f} psia)"),
+            ("LOX mass flow", f"{m_lox:.4f} kg/s"),
+            ("IPA mass flow", f"{m_ipa:.4f} kg/s" + ("" if has_ipa else " (assumed O/F)")),
+            ("Total mass flow", f"{m_total:.4f} kg/s"),
+            ("O/F (total IPA)", f"{of_total:.3f}"),
+            ("O/F (core IPA)", f"{of_core:.3f} (film {engine.film_fraction:.1%} of the IPA, from the injector holes)"),
+            ("c* efficiency", f"{eta_cstar:.3f}" + (f" (system-model uses {engine.model_eta_cstar:g})" if engine.model_eta_cstar else "")),
+            ("C_F efficiency", f"{eta_cf:.3f}"),
+            ("Isp efficiency", f"{eta_cstar * eta_cf:.3f}"),
         ]
-        notes = []
-        if negative:
-            notes.append(f"The venturi pressure drop is negative for {negative} samples of the burn; the mass flow is taken as 0 there.")
-        if values["thrust_multiplier"] != 1:
-            notes.append(f"Thrust is the load cell reading x {values['thrust_multiplier']:g}.")
+        if values["zero_offsets"]:
+            summary.append(("Zero offsets taken out", f"load cell {offsets['lc']:.2f} lbs, chamber {offsets['pc']:.2f} psi, "
+                                                      f"LOX venturi dP {offsets['lox_dp']:.2f} psi"
+                                                      + (f", IPA venturi dP {offsets['ipa_dp']:.2f} psi" if has_ipa else "")))
+        table = [
+            ["", "Measured", f"CEA ideal (O/F {of_cea:.3f})", "Efficiency"],
+            ["c* [m/s]", f"{cstar:,.1f}", f"{cstar_ideal:,.1f}", f"{eta_cstar:.3f}"],
+            ["C_F", f"{cf:.4f}", f"{cf_ideal:.4f}", f"{eta_cf:.3f}"],
+            ["Isp [s]", f"{isp:.1f}", f"{isp_ideal:.1f}", f"{eta_cstar * eta_cf:.3f}"],
+        ]
 
-        pressures = [Series("Combustion Chamber", t[shown], chamber[shown])]
-        for key, name in (("lox_manifold", "LOX manifold"), ("lox_tank", "LOX tank"), ("venturi_inlet", "LOX venturi inlet"),
-                          ("venturi_throat", "LOX venturi throat"), ("ipa_manifold", "IPA manifold")):
+        window_lines = Series("averaging window", np.array([s0, s1]), style="vline", color=(150, 150, 150))
+        pressures = [Series("Combustion Chamber" + (" (zeroed)" if offsets["pc"] else ""), t[shown], pc_gauge[shown])]
+        for key, name in (("venturi_inlet", "LOX venturi inlet"), ("venturi_throat", "LOX venturi throat"),
+                          ("ipa_venturi_inlet", "IPA venturi inlet"), ("ipa_venturi_throat", "IPA venturi throat"),
+                          ("lox_manifold", "LOX manifold"), ("ipa_manifold", "IPA manifold"), ("lox_tank", "LOX tank")):
             if values.get(key):
                 pressures.append(Series(name, t[shown], dataset.column(values[key])[shown]))
+        with np.errstate(invalid="ignore", divide="ignore"):
+            of_shown = mdot_lox[shown] / mdot_ipa[shown]
+        of_shown[~np.isfinite(of_shown) | (mdot_total[shown] < 0.05 * m_total)] = np.nan  # O/F means nothing with almost no flow
         plots = [
-            Plot("Thrust vs Time" + suffix, xlabel, "Thrust [N]", [Series("Thrust", t[shown], thrust[shown], color=(20, 20, 20))]),
-            Plot("Pressure vs Time" + suffix, xlabel, "Pressure [psi]", pressures),
-            Plot("LOX Mass Flow Rate vs Time" + suffix, xlabel, "Mass Flow Rate [kg/s]",
-                 [Series("LOX mass flow", t[shown], mdot_lox[shown]), Series("Total mass flow", t[shown], mdot_total[shown], style="dashed")]),
+            Plot("Thrust vs Time" + suffix, xlabel, "Thrust [N]", [Series("Thrust", t[shown], thrust[shown], color=(20, 20, 20)), window_lines]),
+            Plot("Pressure vs Time" + suffix, xlabel, "Pressure [psig]", pressures + [window_lines]),
+            Plot("Mass Flow Rate vs Time" + suffix, xlabel, "Mass Flow Rate [kg/s]",
+                 [Series("LOX", t[shown], mdot_lox[shown]), Series("IPA" + ("" if has_ipa else " (assumed O/F)"), t[shown], mdot_ipa[shown]),
+                  Series("Total", t[shown], mdot_total[shown]), Series("O/F (total)", t[shown], of_shown, right_axis=True, color=(230, 200, 40)),
+                  window_lines], y2label="O/F"),
+            Plot("Efficiencies vs Time" + suffix, xlabel, "Efficiency",
+                 [Series("c* efficiency", tc, eta_cstar_t), Series("C_F efficiency", tc, eta_cf_t), window_lines]),
         ]
 
         curve_t = tc - tc[0]
         used = np.concatenate([[0.0], np.cumsum(np.diff(curve_t) * (flow[1:] + flow[:-1]) / 2)])
-        name = re.sub(r"\s+", "-", values["motor_name"].strip()) or "Motor"
-        file_name = f"{name}_{note}".replace(" ", "_").replace("#", "")
+        file_name = f"{motor}_{note}".replace(" ", "_").replace("#", "")
 
         def write_eng(path):
-            write_eng_file(path, curve_t, thrust[core], name, values["diameter_in"] * MM_PER_IN, values["length_in"] * MM_PER_IN,
+            write_eng_file(path, curve_t, thrust[core], motor, values["diameter_in"] * MM_PER_IN, values["length_in"] * MM_PER_IN,
                            values["delays"], propellant, propellant + values["hardware_kg"], values["manufacturer"],
-                           comments=[f"{name} {note}, {dataset.path.name}" + (f", {dataset.clock(tc[0])}" if dataset.has_clock else ""),
-                                     f"Burn time {burn_time:.3f} s, total impulse {impulse:.1f} N-s, Isp {number(isp, 4)} s",
+                           comments=[f"{engine.name} {note}, {dataset.path.name}" + (f", {dataset.clock(tc[0])}" if dataset.has_clock else ""),
+                                     f"Burn time {burn_time:.3f} s, total impulse {impulse:.1f} N-s, Isp {number(isp_burn, 4)} s",
                                      f"Written by data-analysis-and-correlation on {datetime.now():%Y-%m-%d}"])
 
         def write_curve(path):
-            columns = {
+            write_plain_csv(path, {
                 "Time (s)": curve_t,
                 "Thrust [N]": thrust[core],
-                "Chamber Pressure [psi]": chamber[core],
+                "Chamber Pressure [psig]": pc_gauge[core],
                 "LOX Mass Flow [kg/s]": mdot_lox[core],
+                "IPA Mass Flow [kg/s]": mdot_ipa[core],
                 "Total Mass Flow [kg/s]": mdot_total[core],
                 "Propellant Used [kg]": used,
+                "C-star Efficiency [-]": eta_cstar_t,
+                "C_F Efficiency [-]": eta_cf_t,
+            })
+
+        def write_performance(path):
+            row = {
+                "Engine": engine.name, "Source": dataset.path.name, "Burn": test_index + 1,
+                "Burn Start": dataset.clock(tc[0]) if dataset.has_clock else f"{tc[0]:.3f} s",
+                "Burn Time [s]": burn_time, "Total Impulse [N-s]": impulse, "Propellant [kg]": propellant, "Isp Whole Burn [s]": isp_burn,
+                "Window Start [s]": s0 - tc[0], "Window End [s]": s1 - tc[0], "Thrust [N]": F, "Chamber Pressure [psia]": pc / PA_PER_PSI,
+                "LOX Mass Flow [kg/s]": m_lox, "IPA Mass Flow [kg/s]": m_ipa, "IPA Measured": has_ipa, "O/F Total": of_total, "O/F Core": of_core,
+                "O/F Used For CEA": of_cea, "c* [m/s]": cstar, "c* CEA [m/s]": cstar_ideal, "c* Efficiency": eta_cstar,
+                "C_F": cf, "C_F CEA": cf_ideal, "C_F Efficiency": eta_cf, "Isp [s]": isp, "Isp CEA [s]": isp_ideal,
+                "Isp Efficiency": eta_cstar * eta_cf, "Ambient [psia]": values["ambient_psia"], "Throat Diameter [in]": engine.throat_d_in,
+                "LOX Venturi Cd": values["cd"], "IPA Venturi Cd": values["ipa_cd"], "Zeroed": bool(values["zero_offsets"]),
             }
-            write_plain_csv(path, columns)
+            import csv
+
+            with open(path, "w", newline="", encoding="utf-8") as f:
+                out = csv.writer(f)
+                out.writerow(row)
+                out.writerow([repr(float(v)) if isinstance(v, (float, np.floating)) else v for v in row.values()])
 
         exports = [
             Export("Export .eng (RASP / OpenRocket)", file_name + ".eng", ".eng", write_eng),
             Export("Export thrust curve CSV", file_name + "_thrust_curve.csv", ".csv", write_curve),
+            Export("Export performance CSV", file_name + "_performance.csv", ".csv", write_performance),
         ]
-        return Result(summary=summary, plots=plots, notes=notes, exports=exports)
+        return Result(summary=summary, plots=plots, notes=notes, exports=exports, table=table)
 
 
 def write_plain_csv(path, columns):
