@@ -111,6 +111,39 @@ def test_engine_thermal_finds_the_constants():
     assert fitted.table[1][1].startswith("20.00 +-")
 
 
+def test_engine_thermal_hides_the_fit_of_a_broken_sensor(tmp_path):
+    analysis = BY_NAME["Engine thermal correlation"]
+    good = hotfire_data()
+    noise = np.random.default_rng(1).normal(20, 5, len(good.time))  # a broken thermocouple: noise, no rise
+    data = make([f"{n} [{u}]" for n, u in good.columns] + ["Nozzle [C]"], good.time - START,
+                **{str(i): good.values[:, i] for i in range(good.values.shape[1])}, noise=noise)
+    values = values_for(analysis, data)
+    assert values["channels"] == ["Combustion Chamber [C]", "Nozzle [C]"]
+    result = analysis.run(data, values)
+
+    assert result.notes[0].startswith("WARNING: Nozzle is most likely outputting garbage")
+    assert dict(result.summary)["Likely bad sensors"] == "Nozzle"
+    nozzle = result.table[2]
+    assert nozzle[0] == "Nozzle" and nozzle[1] == "Likely bad sensor" and float(nozzle[6]) < 0.5
+    assert result.table[1][2].startswith("300.0")  # the good channel is still fitted
+    labels = [s.label for s in result.plots[0].series]
+    assert "Nozzle" in labels and "Nozzle fit" not in labels and "Combustion Chamber fit" in labels
+    assert [s.label for s in result.plots[1].series] == ["Combustion Chamber"]
+
+    fits, curves = result.exports
+    fits.write(tmp_path / "fits.csv")
+    rows = [l.split(",") for l in (tmp_path / "fits.csv").read_text().splitlines()]
+    assert all(len(r) == len(rows[0]) for r in rows)
+    assert rows[2][5] == "LIKELY BAD SENSOR"
+    curves.write(tmp_path / "curves.csv")
+    header = (tmp_path / "curves.csv").read_text().splitlines()[0]
+    assert "Nozzle [C]" in header and "Nozzle Fit" not in header
+
+    # With the limit at 0 the fit is shown anyway
+    shown = analysis.run(data, values_for(analysis, data, min_r2=-1.0))
+    assert "Nozzle fit" in [s.label for s in shown.plots[0].series]
+
+
 def test_copv_fill():
     analysis = BY_NAME["COPV fill"]
     t = np.arange(0, 100, 0.1)

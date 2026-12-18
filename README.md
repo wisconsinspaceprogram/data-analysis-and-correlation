@@ -66,6 +66,10 @@ errors, R², RMSE and the time constant `tau = 1/a`. A warning appears when `a` 
 edge of the search range, which means the data doesn't look like an exponential rise.
 You can either fix `T0` to the mean before the burn or fit it.
 
+If a fit's R² is below **Lowest R^2 to show a fit** (default 0.5), the app doesn't show that fit.
+Instead it warns that the sensor is most likely outputting garbage, for example a broken thermocouple.
+The raw data is still plotted.
+
 ## Differences from the old scripts
 
 - **Hotfire**
@@ -86,7 +90,7 @@ You can either fix `T0` to the mean before the burn or fit it.
     dm/dt expression, and the full-tank assumption. The numbers otherwise match the notebook.
 - **Venturi**: the plot titles name the venturi.
 
-The original scripts and notebooks are kept unchanged in the repository root for reference.
+The original scripts and notebooks are kept unchanged in their analysis folders for reference.
 
 ## Layout
 

@@ -13,6 +13,7 @@ from core.log_reader import POSSIBLE
 
 T0_CHOICES = ["Mean before the burn", "Fit it"]
 COLORS = [(31, 119, 180), (214, 39, 40), (44, 160, 44), (255, 127, 14), (148, 103, 189), (23, 190, 207), (227, 119, 194), (140, 86, 75)]
+MIN_R2 = 0.5  # below this the fit is hidden and the sensor is flagged
 ENGINE_WORDS = (["chamber"], ["nozzle"], ["engine"], ["throat"], ["injector"], ["tca"], ["wall"])
 
 
@@ -41,6 +42,8 @@ class EngineThermal(Analysis):
             Param("start_offset", "Fit from t = [s]", 0.0, group="Fit", help="Leave out the start of the burn, like an ignition spike"),
             Param("extra_after", "Fit until [s] after the burn ends", 0.0, group="Fit",
                   help="0 = the end of the burn. More keeps fitting while the engine soaks after shutdown."),
+            Param("min_r2", "Lowest R^2 to show a fit", MIN_R2, group="Fit",
+                  help="A fit below this is not shown: the sensor is most likely broken and reading noise"),
             Param("title_note", "Plot title note", "", "text", group="Plot", per_file=True),
         ]
 
@@ -70,6 +73,7 @@ class EngineThermal(Analysis):
 
         fits = {}
         notes = []
+        bad = []  # channels whose fit is too poor to show: most likely a broken sensor
         for channel in values["channels"]:
             y = dataset.column(channel).astype(float)
             y = np.where((y < low) | (y > high), np.nan, y)  # unplugged thermocouples read far outside this
@@ -86,10 +90,15 @@ class EngineThermal(Analysis):
             except ValueError as e:
                 notes.append(f"{channel}: not fitted, {e}.")
                 continue
-            if fits[channel].warning:
+            if fits[channel].r2 < values["min_r2"]:
+                bad.append(channel)
+            elif fits[channel].warning:
                 notes.append(f"{channel}: {fits[channel].warning}")
         if not fits:
             raise AnalysisError("none of the channels could be fitted: " + " ".join(notes))
+        notes[:0] = [f"WARNING: {channel.removesuffix(' [C]')} is most likely outputting garbage (broken or disconnected sensor): "
+                     f"R^2 of the fit is only {fits[channel].r2:.3f} (lowest shown: {values['min_r2']:g}), so no fit is shown for it."
+                     for channel in bad]
 
         note = values["title_note"] or f"Burn {test_index + 1}"
         date = dataset.date()
@@ -102,18 +111,22 @@ class EngineThermal(Analysis):
             y = np.where((y < low) | (y > high), np.nan, y)
             name = channel.removesuffix(" [C]")
             color = COLORS[n % len(COLORS)]
+            data_series.append(Series(name, t_burn[shown], y[shown], color=color))
+            if channel in bad:
+                table.append([name, "Likely bad sensor", "-", "-", "-", "-", f"{fit.r2:.4f}", "-", str(fit.n)])
+                continue
             table.append([name, f"{number(fit.T0)} +- {number(fit.se_T0, 2)}" if fit.T0_fitted else f"{number(fit.T0)} (held)",
                           f"{number(fit.C)} +- {number(fit.se_C, 2)}", f"{number(fit.a)} +- {number(fit.se_a, 2)}", number(fit.tau),
                           number(fit.T_inf), f"{fit.r2:.4f}", number(fit.rmse, 3), str(fit.n)])
-            data_series.append(Series(name, t_burn[shown], y[shown], color=color))
             data_series.append(Series(f"{name} fit", tf, fit(tf), style="dashed", color=tuple(int(c * 0.6) + 100 for c in color)))
             residual_series.append(Series(name, t_burn[in_fit], y[in_fit] - fit(t_burn[in_fit]), color=color))
 
         plots = [
             Plot("Engine Temperatures and Fits" + suffix, "Time since burn start [s]", "Temperature [C]",
                  data_series + [Series("fit window", np.array([fit_from, fit_to]), style="vline", color=(150, 150, 150))]),
-            Plot("Fit Residuals (measured - fit)" + suffix, "Time since burn start [s]", "Residual [C]", residual_series),
         ]
+        if residual_series:
+            plots.append(Plot("Fit Residuals (measured - fit)" + suffix, "Time since burn start [s]", "Residual [C]", residual_series))
         first = next(iter(fits.values()))
         summary = [
             ("Burn", f"{test_index + 1} of {len(tests)}"),
@@ -123,7 +136,9 @@ class EngineThermal(Analysis):
             ("Model", "T = T0 + C (1 - exp(-a t))"),
             ("T0", values["t0_mode"]),
         ]
-        if len(fits) == 1:
+        if bad:
+            summary.append(("Likely bad sensors", ", ".join(c.removesuffix(" [C]") for c in bad)))
+        if len(fits) == 1 and not bad:
             summary += [("T0", f"{number(first.T0)} C"), ("C", f"{number(first.C)} C"), ("a", f"{number(first.a)} 1/s"),
                         ("Time constant 1/a", f"{number(first.tau)} s"), ("Levels off at T0 + C", f"{number(first.T_inf)} C"),
                         ("R^2", f"{first.r2:.4f}")]
@@ -139,6 +154,10 @@ class EngineThermal(Analysis):
                               "C [C]", "a [1/s]", "tau [s]", "T0 + C [C]", "SE T0 [C]", "SE C [C]", "SE a [1/s]", "R^2", "RMSE [C]", "Points",
                               "Source"])
                 for channel, fit in fits.items():
+                    if channel in bad:
+                        out.writerow([channel.removesuffix(" [C]"), test_index + 1, repr(float(t[a])), fit_from, repr(float(fit_to)),
+                                      *["LIKELY BAD SENSOR"] + [""] * 8, repr(fit.r2), "", fit.n, dataset.path.name])
+                        continue
                     out.writerow([channel.removesuffix(" [C]"), test_index + 1, repr(float(t[a])), fit_from, repr(float(fit_to)), repr(fit.T0),
                                   fit.T0_fitted, repr(fit.C), repr(fit.a), repr(fit.tau), repr(fit.T_inf), repr(fit.se_T0), repr(fit.se_C),
                                   repr(fit.se_a), repr(fit.r2), repr(fit.rmse), fit.n, dataset.path.name])
@@ -149,6 +168,8 @@ class EngineThermal(Analysis):
                 y = dataset.column(channel)[shown].astype(float)
                 name = channel.removesuffix(" [C]")
                 columns[f"{name} [C]"] = y
+                if channel in bad:
+                    continue
                 fitted = fit(t_burn[shown])
                 fitted[(t_burn[shown] < fit_from) | (t_burn[shown] > fit_to)] = np.nan
                 columns[f"{name} Fit [C]"] = fitted
