@@ -166,6 +166,21 @@ def cm_calibrated():
 
 
 @pytest.mark.skipif(not HAS_MODEL, reason="external/system-model isn't checked out (git submodule update --init)")
+def test_droop_forms():
+    r = 296.8
+    assert cm.droop_for(cm.Calibration(), r) is None                    # the model's own chart droop
+    vol = cm.droop_for(cm.Calibration(regulator_droop=70.0), r)
+    mass = cm.droop_for(cm.Calibration(regulator_droop=2.0, regulator_droop_form="mass"), r)
+    chart = cm.droop_for(cm.Calibration(regulator_droop=0.3, regulator_droop_form="chart"), r)
+    assert isinstance(vol, cm.VolumeFlowDroop) and isinstance(mass, cm.MassFlowDroop)
+    p_in, p_set = (1500.0 + 14.7) * PSI, (300.0 + 14.7) * PSI
+    assert mass(p_in, 0.005, p_set) == pytest.approx(10.0 * PSI)        # 2 psi per g/s x 5 g/s
+    # the same mass flow is a bigger volume flow at a lower setpoint, so the volume droop is bigger there
+    assert vol(p_in, 0.005, p_set) > vol(p_in, 0.005, 2 * p_set) > 0
+    assert 0 < chart(p_in, 0.005, p_set) < chart(p_in, 0.05, p_set)
+
+
+@pytest.mark.skipif(not HAS_MODEL, reason="external/system-model isn't checked out (git submodule update --init)")
 def test_hotfire_with_no_calibration_is_the_model_itself():
     m = cm._import_model()
     ours, s_ours = cm.run_hotfire(650.0, cm.Calibration(), burn_time=3.0)

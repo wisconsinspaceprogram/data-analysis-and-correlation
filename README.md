@@ -120,26 +120,32 @@ name to pick from.
   water in both legs and the chamber held at ambient, through that timeline, and draws its predicted tank,
   venturi inlet and manifold pressures, flows and jet force over the data (dotted: the model as it is;
   dashed: calibrated). The bottle pressure and the water fill of each tank weren't logged; they are inputs.
-- **Calibration:** `CALIBRATED` in `core/analyses/cold_flow.py`, fitted by `tools/fit_cold_flow.py` to the
-  10-24-26 cold flows. It changes only the inputs of the model's existing elements: injector Cd scale, extra K
-  upstream and downstream of each venturi, and a regulator droop proportional to the N2 volume flow out of the
-  regulator, in place of the Aqua 873 chart droop.
+- **Calibration:** `CALIBRATED` in `core/analyses/cold_flow.py`, from the 10-24-26 cold flows. It changes only
+  the inputs of the model's existing elements: injector Cd scale, extra K upstream and downstream of each
+  venturi inlet PT, the regulator droop and the LOX tank volume. `Calibration.regulator_droop_form` picks the
+  droop: `volume` (psi per L/s of N2 out of the regulator, the one fitted), `mass` (psi per g/s) or `chart`
+  (the Aqua 873 chart's quadratic droop scaled). `tools/fit_cold_flow.py` refits the liquid side.
 - **Hotfire setpoint:** optional. Runs the model's stand hotfire (Flamingo-2, LOX/IPA, fresh bottle) with
   the same calibration and searches the regulator setpoint that gives the target mean chamber pressure.
 
-**Status (10-24-26): the model does not match these tests well enough to set the hotfire regulator from
-it.** Tests 7-11 flowed water; 1-6 were leak checks and N2 flows (put `7-11` in "Tests that flowed water").
-The steady liquid side calibrates (flows within a few % at the measured manifold pressures in the press-open
-flows), but the gas side doesn't:
+**Status (10-24-26).** Tests 7-11 flowed water; 1-6 were leak checks and N2 flows (put `7-11` in "Tests that
+flowed water"). The 13 water flows were split into events (7.1 to 11.2) and the model run event by event:
 
-- The water fills weren't logged, and the flows with the press shut (Test07 events 1-2, the blowdowns of
-  Tests 09 and 11) depend almost only on the ullage. Gas reaching the venturis in the blowdowns gives water
-  amounts that don't agree with the tank pressure drops for the 45 L / 14 L tanks (open question: outlet
-  geometry and vortexing, or the tank volumes).
-- At the 92 psig lock-up of Test07 the real press system refills the tanks ~20x slower than the model's
-  regulator and 18.7 Cv press valves would.
-- The droop in `CALIBRATED` was fitted only to the first ~13 s of the first flow of Tests 08-11, with
-  each test's fills free, so it is not a validated regulator model.
+- Liquid side, from the quasi-steady windows of Tests 8-11 (flow²-weighted): injector Cd 0.650 LOX (model
+  0.61), 0.659 IPA (model 0.58); K tank -> venturi inlet 5.17 LOX, 4.96 IPA (model ~2.96); K venturi inlet ->
+  manifold 8.34 LOX, 5.88 IPA (model 4.25, 3.25).
+- Press side: one linear droop, 73.5 psi per L/s of N2, fitted to full runs of the press-open flows of Tests
+  8-11 (rms 2.8-9.4 psi), checked on Test07 (3.9-8.3 psi). No PT sits between bottle and tanks, so regulator
+  and press lines are one droop. It leaves the LOX tank ~22 psi high in Tests 10-11 (lowest bottle).
+- LOX tank about 30.5 L, not 45 L: only that volume runs the tank dry in the model when gas reached the
+  venturi in both blowdowns (9.2, 11.2).
+- Fills: the tanks were refilled after Test09 (both ran dry in 9.2), and IPA topped up ~2 kg between 08 and 09.
+- Calibrated model: manifold pressures within 0-9 psi in Tests 8-11 (uncalibrated: 40-106 psi high).
+- Hotfire, 500 psig mean Pc over 7 s: regulator 812 psig calibrated (653 uncalibrated). With a droop that
+  follows N2 mass flow instead it is 917 psig, above the 900 psig relief: measure the regulator outlet, or do a
+  press-only flow at hotfire pressure, before relying on it.
+- Open: the IPA manifold PT reads 5-8 psi below the calibrated model at the 1-12 psig of Test07 (offset, or Cd
+  rising at low flow); the lock-up creep in Test08 (274 -> 291 psig with no flow) isn't modeled.
 
 ### Exponential fit
 

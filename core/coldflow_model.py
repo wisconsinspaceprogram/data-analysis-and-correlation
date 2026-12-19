@@ -91,7 +91,11 @@ class Calibration:
     ipa_k_up: float = 0.0
     lox_k_down: float = 0.0
     ipa_k_down: float = 0.0
-    regulator_droop: float = 0.0        # psi per L/s of N2 at the regulator outlet; 0 = the model's flow-chart droop
+    regulator_droop: float = 0.0        # 0 = the model's flow-chart droop; else in the units of regulator_droop_form
+    regulator_droop_form: str = "volume"    # volume: psi per L/s of N2 at the setpoint; mass: psi per g/s;
+                                            # chart: the Aqua 873 chart's quadratic droop, this fraction of the
+                                            # setpoint at the chart's maximum flow (the chart itself is 0.10)
+    lox_tank_l: float = 0.0             # LOX tank volume [L] for the hotfire; 0 = the model's own (45 L)
 
     @property
     def is_nominal(self):
@@ -112,7 +116,7 @@ class ColdFlowSetup:
     ipa_fill: float = 0.9
     lox_tank_psig: float = 0.0          # at t_start
     ipa_tank_psig: float = 0.0
-    lox_tank_l: float = 45.0
+    lox_tank_l: float = 30.5           # from the 10-24-26 blowdowns; the model's own figure is 45
     ipa_tank_l: float = 14.0
     engine: str = "Flamingo-2"          # the injector
     calibration: Calibration = field(default_factory=Calibration)
@@ -153,14 +157,38 @@ def build(setup, m=None):
         tank.load = getattr(spec, f"{p}_tank_volume") * getattr(setup, f"{p}_fill") * WATER_RHO
     system = m.stand.StandSystem(cfg, None, engine.throat_area())
     system.nozzle.lit = False           # no nozzle: the chamber node is ambient
-    if c.regulator_droop:
-        system.regulator.droop = VolumeFlowDroop(c.regulator_droop, cfg.fluids.pressurant.R)
+    droop = droop_for(c, cfg.fluids.pressurant.R, m)
+    if droop is not None:
+        system.regulator.droop = droop
     net = system.net
     for p in LEGS:
         net.element(f"{p}_tank_exit").K += getattr(c, f"{p}_k_up")
         line = net.element(f"{p}_line_valve_injector")
         line.K_fittings += getattr(c, f"{p}_k_down")
     return cfg, system
+
+
+class MassFlowDroop:
+    """Regulator droop callable: psi_per_gps x the N2 mass flow [g/s]"""
+
+    def __init__(self, psi_per_gps):
+        self.psi_per_gps = psi_per_gps
+
+    def __call__(self, p_in, mdot, p_set):
+        return self.psi_per_gps * max(mdot, 0.0) * 1e3 * PSI
+
+
+def droop_for(c, gas_r, m=None):
+    """The regulator droop callable for a calibration, or None to keep the model's chart droop"""
+    if not c.regulator_droop:
+        return None
+    if c.regulator_droop_form == "mass":
+        return MassFlowDroop(c.regulator_droop)
+    if c.regulator_droop_form == "chart":
+        m = m or _import_model()
+        from physics.regulator_charts import Aqua873Droop
+        return Aqua873Droop(drop_at_qmax=c.regulator_droop)
+    return VolumeFlowDroop(c.regulator_droop, gas_r)
 
 
 class VolumeFlowDroop:
@@ -367,8 +395,9 @@ def apply_calibration(system, c):
     for p in LEGS:
         net.element(f"{p}_tank_exit").K += getattr(c, f"{p}_k_up")
         net.element(f"{p}_line_valve_injector").K_fittings += getattr(c, f"{p}_k_down")
-    if c.regulator_droop:
-        system.regulator.droop = VolumeFlowDroop(c.regulator_droop, system.cfg.fluids.pressurant.R)
+    droop = droop_for(c, system.cfg.fluids.pressurant.R)
+    if droop is not None:
+        system.regulator.droop = droop
 
 
 def run_hotfire(setpoint_psig, calibration, burn_time=7.0, engine="Flamingo-2"):
@@ -376,6 +405,8 @@ def run_hotfire(setpoint_psig, calibration, burn_time=7.0, engine="Flamingo-2"):
     (HotfireResult, stats dict in SI)"""
     m = _import_model()
     spec = replace(m.stand_cfg.StandSpec(), regulator_setpoint=psig(setpoint_psig))
+    if calibration is not None and calibration.lox_tank_l:
+        spec = replace(spec, lox_tank_volume=calibration.lox_tank_l * 1e-3)
     test = m.stand_cfg.HotfireTest(f"{burn_time:g} s burn", burn_time)
     sim = m.stand.Hotfire(m.ENGINES[engine], test, spec)
     apply_calibration(sim.system, calibration)

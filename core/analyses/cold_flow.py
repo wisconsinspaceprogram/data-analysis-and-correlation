@@ -30,8 +30,11 @@ LEGS = ("LOX", "IPA")
 CALIBRATIONS = ["Calibrated (10-24-26 cold flows)", "Model as it is", "Both"]
 
 # From the 10-24-26 cold flows (tools/fit_cold_flow.py): the model's own elements, with these added
-CALIBRATED = dict(lox_injector_cd=1.065, ipa_injector_cd=1.133, lox_k_up=2.21, ipa_k_up=2.19, lox_k_down=4.1,
-                  ipa_k_down=2.62, regulator_droop=68.0)
+# Fitted to the 10-24-26 water flows of Tests 8-11 (see README, "Cold flow calibration"): injector Cd multipliers,
+# added K (on the 0.442 in tube) upstream and downstream of the venturi inlet PT, the regulator droop in psi per L/s
+# of nitrogen, and the LOX tank volume the run-outs of the two blowdowns call for
+CALIBRATED = dict(lox_injector_cd=1.066, ipa_injector_cd=1.136, lox_k_up=2.20, ipa_k_up=2.01, lox_k_down=4.11,
+                  ipa_k_down=2.64, regulator_droop=73.5, regulator_droop_form="volume", lox_tank_l=30.5)
 
 
 def test_segments(test_time, min_rows=50):
