@@ -122,7 +122,9 @@ name to pick from.
   dashed: calibrated). The bottle pressure and the water fill of each tank weren't logged; they are inputs.
 - **Calibration:** `CALIBRATED` in `core/analyses/cold_flow.py`, from the 10-24-26 cold flows. It changes only
   the inputs of the model's existing elements: injector Cd scale, extra K upstream and downstream of each
-  venturi inlet PT, the regulator droop and the LOX tank volume. `Calibration.regulator_droop_form` picks the
+  venturi inlet PT and the regulator droop. The LOX tank volume (30.5 L, from the blowdowns) is a measured
+  input, not a calibration: uncalibrated runs use it too (`lox_tank_l=0` gives the model's own 45 L).
+  `Calibration.regulator_droop_form` picks the
   droop: `volume` (psi per L/s of N2 out of the regulator, the one fitted), `mass` (psi per g/s) or `chart`
   (the Aqua 873 chart's quadratic droop scaled). `tools/fit_cold_flow.py` refits the liquid side.
 - **Hotfire setpoint:** optional. Runs the model's stand hotfire (Flamingo-2, LOX/IPA, fresh bottle) with
@@ -138,7 +140,7 @@ flowed water"). The 13 water flows were split into events (7.1 to 11.2) and the 
   8-11 (rms 2.8-9.4 psi), checked on Test07 (3.9-8.3 psi). No PT sits between bottle and tanks, so regulator
   and press lines are one droop. It leaves the LOX tank ~22 psi high in Tests 10-11 (lowest bottle).
 - LOX tank about 30.5 L, not 45 L: only that volume runs the tank dry in the model when gas reached the
-  venturi in both blowdowns (9.2, 11.2).
+  venturi in both blowdowns (9.2 needs 30.1 L, 11.2 needs 30.9 L). Uncalibrated hotfire runs now use it too.
 - Fills: the tanks were refilled after Test09 (both ran dry in 9.2), and IPA topped up ~2 kg between 08 and 09.
 - Calibrated model: manifold pressures within 0-9 psi in Tests 8-11 (uncalibrated: 40-106 psi high).
 - Hotfire, 500 psig mean Pc over 7 s: regulator 812 psig calibrated (653 uncalibrated). The droop follows N2

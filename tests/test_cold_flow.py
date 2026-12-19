@@ -183,7 +183,8 @@ def test_droop_forms():
 @pytest.mark.skipif(not HAS_MODEL, reason="external/system-model isn't checked out (git submodule update --init)")
 def test_hotfire_with_no_calibration_is_the_model_itself():
     m = cm._import_model()
-    ours, s_ours = cm.run_hotfire(650.0, cm.Calibration(), burn_time=3.0)
+    # lox_tank_l=0 keeps the model's own tank; the default is the measured 30.5 L
+    ours, s_ours = cm.run_hotfire(650.0, cm.Calibration(lox_tank_l=0.0), burn_time=3.0)
     spec = m.stand_cfg.StandSpec()
     theirs = m.stand.run_hotfire(m.ENGINES["Flamingo-2"], m.stand_cfg.HotfireTest("3 s burn", 3.0), spec)
     assert s_ours["pc_mean"] == pytest.approx(m.stand.stats(theirs)["pc_mean"], rel=1e-9)

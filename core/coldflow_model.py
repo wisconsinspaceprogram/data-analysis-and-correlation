@@ -95,7 +95,9 @@ class Calibration:
     regulator_droop_form: str = "volume"    # volume: psi per L/s of N2 at the setpoint; mass: psi per g/s;
                                             # chart: the Aqua 873 chart's quadratic droop, this fraction of the
                                             # setpoint at the chart's maximum flow (the chart itself is 0.10)
-    lox_tank_l: float = 0.0             # LOX tank volume [L] for the hotfire; 0 = the model's own (45 L)
+    lox_tank_l: float = 30.5            # LOX tank volume [L] for the hotfire, from the 10-24-26 blowdowns; it is
+                                        # a measured volume, so the uncalibrated model uses it too. 0 = the
+                                        # model's own 45 L, which was never measured
 
     @property
     def is_nominal(self):
