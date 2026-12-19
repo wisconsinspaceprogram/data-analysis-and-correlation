@@ -10,7 +10,9 @@ Test data is **not** stored in this repository. Keep it locally in `data/`, one 
 
 ## Running it
 
-Python 3.14 (3.12 or newer should work).
+Python 3.14 (3.12 or newer should work). The WISP system model is a git submodule in
+`external/system-model`; clone with `--recurse-submodules`, or run `git submodule update --init` once
+(only the cold flow analysis needs it).
 
 ```
 python -m venv .venv
@@ -52,6 +54,7 @@ Plots are drawn in the app. Each one has **Save PNG...** (matplotlib), and there
 | Analysis | Source | Notes |
 |---|---|---|
 | Hotfire | `Hotfire Analysis.ipynb` | Burn splitting, thrust, impulse, LOX and IPA mass flows, measured O/F, Isp, and c*, C_F and Isp efficiencies for the chosen engine. Exports a RASP `.eng` file, a thrust curve CSV and a performance CSV. |
+| Cold flow | new | Water through the feed system with the nozzle off. Measured flows, injector CdA, feed-line losses and jet force for each flow, with the system model's prediction of the same test drawn on top, and optionally the hotfire regulator setpoint. See below. |
 | Engine thermal correlation | new | Fits `T = T0 + C(1 - exp(-a t))` to each chosen thermocouple. t = 0 is the start of the burn found by the hotfire splitting. |
 | COPV fill | `COPV Fill Correlation.ipynb` | Fill splitting, COPV pressure and temperature. |
 | LOX boiloff | `LOX Boiloff.ipynb` | A faithful port; see the notes below. |
@@ -90,6 +93,43 @@ chamber diameter and nozzle as Flamingo-2; its chamber is 0.25 in longer.
 - **CEA table:** `core/data/cea_lox_ipa.json` holds shifting-equilibrium values for expansion ratio 5 and
   contraction ratio 7.09. It was made by `tools/make_cea_table.py`, which needs rocketcea, so Python 3.12.
   Interpolated values are within 0.1 % of CEA. Remake it if an engine's nozzle changes.
+
+### Cold flow and the system model
+
+Open a `*_DAQ_T7_Pro.csv` cold flow log (the stand logs from Oct 2026 on have a `Test Time (s)`
+column, which is used as the time axis).
+
+- **Zeroing:** each PT's zero is the median of its lowest readings (vented, or before pressurizing).
+  Each venturi's dP zero is taken while its line is pressurized with no flow.
+- **Flows:** `m = Cd A_t sqrt(2 rho dP / (1 - beta^4))` with water density and the water-test Cd values.
+- **Per flow (table):** injector `CdA = m / sqrt(2 rho p_manifold)` (the holes spray into ambient), and the
+  tank -> venturi inlet and venturi inlet -> manifold drops as K on the feed tube velocity (0.442 in).
+  Without an IPA tank PT, the IPA venturi inlet just after the IPA main shuts stands in for the IPA tank.
+  Jet force `sum(m sqrt(2 dP / rho))` is compared with the load cell.
+- **Valve timeline:** press valves open where a tank pressurizes, main valves open while the manifold is
+  above 5 psi, and a flow longer than 6 s (with anything overlapping it) is a blowdown with the press shut.
+  The detected timeline is in the notes and can be typed into the form instead.
+- **System model:** `core/coldflow_model.py` runs the model's own stand network (`model/stand.py`) with
+  water in both legs and the chamber held at ambient, through that timeline, and draws its predicted tank,
+  venturi inlet and manifold pressures, flows and jet force over the data (dotted: the model as it is;
+  dashed: calibrated). The bottle pressure and the water fill of each tank weren't logged; they are inputs.
+- **Calibration:** `CALIBRATED` in `core/analyses/cold_flow.py`, fitted by `tools/fit_cold_flow.py` to the
+  10-24-26 cold flows. It changes only the inputs of the model's existing elements: injector Cd scale, extra K
+  upstream and downstream of each venturi, and a regulator droop proportional to the N2 volume flow out of the
+  regulator, in place of the Aqua 873 chart droop.
+- **Hotfire setpoint:** optional. Runs the model's stand hotfire (Flamingo-2, LOX/IPA, fresh bottle) with
+  the same calibration and searches the regulator setpoint that gives the target mean chamber pressure.
+
+**10-24-26 results** (water, nozzle off, Tests 8-11; Tests 6 and 7 left out: the IPA tank ran dry in Test 6
+and Test 7's first flow is a 0.37 s blip):
+
+- The model as it is over-predicts the flows by 22-26 % and the manifold pressures by ~100 psi.
+- Fitted: injector Cd x 1.065 (LOX) and x 1.133 (IPA); extra K up/down of the venturi 2.21/4.10 (LOX) and
+  2.19/2.62 (IPA); regulator droop 68 psi per L/s of N2 out of the regulator (rms 2.7 psi on the tank
+  pressures), much stiffer than the chart droop. Calibrated flows are within ~2 % of the data.
+- Hotfire, 7 s burn, 500 psig mean Pc: setpoint **~800 psig** calibrated (Pc 529 -> 488 over the burn),
+  ~700 psig with the calibrated losses but the chart droop, 653 psig for the model as it is. At 650 psig the
+  calibrated model gives ~420 psig mean Pc.
 
 ### Exponential fit
 
@@ -141,9 +181,12 @@ core/fitting.py         exponential rise fit
 core/engines.py         engine geometry (Flamingo-1, Flamingo-2)
 core/cea.py             LOX/IPA CEA table lookup (core/data/cea_lox_ipa.json)
 core/plot_export.py     matplotlib PNG export
+core/coldflow_model.py  runs the system model for cold flows and hotfire setpoints
 core/analyses/          one module per analysis
 tests/                  pytest suite
 tools/make_cea_table.py rebuilds the CEA table (Python 3.12 + rocketcea)
+tools/fit_cold_flow.py  fits the system model's cold flow calibration
+external/system-model/  the WISP system model (git submodule)
 legacy/                 the original notebooks and scripts (reference only)
 data/                   local test data, one folder per analysis (not in the repo)
 ```

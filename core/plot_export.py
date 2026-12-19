@@ -45,7 +45,7 @@ def save_png(plot, path, extra_series=(), dpi=100):
             axis.fill_between(x, s.y2, y, color=color, alpha=0.6, label=s.label)
         else:
             x, y = _thinned(s.x, s.y)
-            axis.plot(x, y, color=color, linestyle="--" if s.style == "dashed" else "-", linewidth=1.5, label=s.label)
+            axis.plot(x, y, color=color, linestyle={"dashed": "--", "dotted": ":"}.get(s.style, "-"), linewidth=1.5, label=s.label)
     fig.suptitle(plot.title, fontsize=14)
     ax.set_xlabel(plot.xlabel, labelpad=12)
     ax.set_ylabel(plot.ylabel, labelpad=12)

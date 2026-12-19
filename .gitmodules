@@ -1,0 +1,3 @@
+[submodule "external/system-model"]
+	path = external/system-model
+	url = https://github.com/wisconsinspaceprogram/system-model.git

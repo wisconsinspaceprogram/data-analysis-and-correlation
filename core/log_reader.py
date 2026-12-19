@@ -83,6 +83,10 @@ def parse_columns(titles):
         # pandas writes a second 'combustion chamber [c]' column as 'combustion chamber [c].1'
         found = re.match(r"(.*?)\s*\[(.*)\](?:\.\d+)?$", title)
         name, unit = (found[1], normalize_unit(found[2])) if found else (title, "")
+        if not found:  # 'Test Time (s)': a unit in brackets, only when it's one we know
+            found = re.match(r"(.*?)\s*\(([^()]*)\)$", title)
+            if found and found[2].strip().lower() in UNITS:
+                name, unit = found[1], normalize_unit(found[2])
         name = pretty_name(name) or f"Column {len(columns) + 1}"
         # Two sensors can have the same location and unit, like two thermocouples on the chamber
         taken = [c[0] for c in columns if c[1] == unit]
@@ -126,7 +130,9 @@ class LogFile:
         self.name_time = datetime.strptime(match[1], "%Y-%m-%d_%H-%M-%S") if match else None
         self.kind = ""
         self.daq = ""  # which DAQ the samples are from. Files of the same DAQ are drawn as one line per sensor.
-        self.columns = []  # [(name, unit)]
+        self.columns = []  # [(name, unit)], numeric columns only
+        self.usecols = None  # cells of a row that are read (time first), None = all of them
+        self.width = 0  # cells in a row
         self.valve_names = []
         self.combined_from = []  # file names, for files written by core.combine
         self.gaps_closed = False
@@ -223,6 +229,7 @@ class LogFile:
                 return False
 
         rows = head[self.data_start :].split(b"\n")
+        self._find_text_columns(rows[:20])
         # The very last line may be cut off if the app was closed while writing
         last_lines = [l for l in tail[: tail.rfind(b"\n")].split(b"\n") if b"," in l]
         if self.size <= self.data_start or not last_lines:
@@ -234,6 +241,28 @@ class LogFile:
         self.end = max(self.start, self.end)
         self.row_bytes = max(1, len(last_lines[-1]) + 1)
         return True
+
+    def _find_text_columns(self, rows):
+        """Newer stand logs have a clock column ('Local Time CDT (UTC-5)', '2026-10-24 16:37:53.784'). Columns
+        whose cells aren't numbers are left out, so the rest of the row can be read."""
+        self.width = len(self.columns) + 1
+        for row in rows:
+            cells = row.strip().split(b",")
+            if len(cells) < 2:
+                continue
+            while len(cells) > self.width and not cells[-1].strip():
+                cells.pop()
+            text = set()
+            for i, cell in enumerate(cells[1 : self.width], start=1):
+                try:
+                    float(cell)
+                except ValueError:
+                    if cell.strip():
+                        text.add(i)
+            if text:
+                self.usecols = [i for i in range(self.width) if i not in text]
+                self.columns = [c for i, c in enumerate(self.columns, start=1) if i not in text]
+            return
 
     def _first_time(self, rows):
         for row in rows:
@@ -378,10 +407,12 @@ _raw = OrderedDict()  # key -> (times, values), the most recently used files
 _summaries = {}  # key -> (times, values)
 
 
-def _parse_chunk(lines, width):
+def _parse_chunk(lines, width, usecols=None):
+    """Rows of `width` cells as numbers. With usecols, only those cells (the others are text, like a clock column)."""
+    out_width = len(usecols) if usecols else width
     try:
-        table = np.loadtxt(lines, delimiter=",", ndmin=2)
-        if table.shape[1] == width:
+        table = np.loadtxt(lines, delimiter=",", ndmin=2, usecols=usecols)
+        if table.shape[1] == out_width:
             return table
     except ValueError:
         pass
@@ -392,17 +423,19 @@ def _parse_chunk(lines, width):
             cells.pop()  # a comma at the end of the row
         if len(cells) != width:
             continue
+        if usecols:
+            cells = [cells[i] for i in usecols]
         try:
             good.append([float(v) if v.strip() else np.nan for v in cells])
         except ValueError:
             pass
-    return np.array(good, dtype=float).reshape(-1, width)
+    return np.array(good, dtype=float).reshape(-1, out_width)
 
 
 def read_table(f: LogFile, cancelled=lambda: False):
     """(times, values) with every sample of the file, nothing left out. Times are unix times for logs, and the
     first column as it is for plain CSVs. Sorted by time."""
-    width = len(f.columns) + 1
+    width = f.width or len(f.columns) + 1
     parts = []
     with open(f.path, "rb") as file:
         file.seek(f.data_start)
@@ -422,14 +455,14 @@ def read_table(f: LogFile, cancelled=lambda: False):
             rest = data[end:]
             lines = [l for l in data[:end].split(b"\n") if l.strip()]
             if lines:
-                part = _parse_chunk(lines, width)
+                part = _parse_chunk(lines, width, f.usecols)
                 if len(part):
                     parts.append(part)
             time.sleep(0.001)  # let the other threads run
         # Anything left in `rest` is a last line without a line end. It may have been cut off while it was
         # being written, with a number cut short, so it is left out.
 
-    table = np.concatenate(parts) if parts else np.zeros((0, width))
+    table = np.concatenate(parts) if parts else np.zeros((0, len(f.columns) + 1))
     table = table[np.isfinite(table[:, 0])]
     t = table[:, 0] + f.unix_start
     v = table[:, 1:]

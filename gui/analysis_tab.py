@@ -107,20 +107,25 @@ def _for_screen(x, y):
     return x, y
 
 
-def _dashes(x, y):
+def _dashes(x, y, dotted=False):
     """Dear PyGui can't draw dashed lines, so dashes are made by leaving gaps (nan) in the line. Only for
-    smooth lines like fits and means: a long measured line would lose data in the gaps, so it stays solid."""
+    smooth lines like fits, means and model predictions: a long measured line would lose data in the gaps, so
+    it stays solid."""
     x = np.asarray(x, dtype=float)
     y = np.asarray(y, dtype=float)
-    if len(x) > 2000:
+    if len(x) > 6000:
         return x, y
     if len(x) < 200 and len(x) > 1 and np.all(np.diff(x) > 0):
         dense = np.linspace(x[0], x[-1], 200)
         y = np.interp(dense, x, y)
         x = dense
     y = y.copy()
-    block = max(1, len(x) // 40)
-    y[(np.arange(len(x)) // block) % 3 == 2] = np.nan
+    if dotted:
+        block = max(1, len(x) // 120)
+        y[(np.arange(len(x)) // block) % 2 == 1] = np.nan
+    else:
+        block = max(1, len(x) // 40)
+        y[(np.arange(len(x)) // block) % 3 == 2] = np.nan
     return x, y
 
 
@@ -383,8 +388,8 @@ def _draw_plot(i, plot):
                 dpg.bind_item_theme(item, _theme("shade", color))
             else:
                 x, y = _for_screen(s.x, s.y)
-                if s.style == "dashed":
-                    x, y = _dashes(x, y)
+                if s.style in ("dashed", "dotted"):
+                    x, y = _dashes(x, y, dotted=s.style == "dotted")
                 item = dpg.add_line_series(x.tolist(), y.tolist(), label=s.label, parent=axis)
                 dpg.bind_item_theme(item, _theme("line", color))
         for axis in (x_axis, y_axis, y2_axis):

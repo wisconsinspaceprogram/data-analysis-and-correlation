@@ -35,7 +35,7 @@ class Series:
     label: str
     x: np.ndarray
     y: np.ndarray = None
-    style: str = "line"  # line, dashed, scatter, shade (between y2 and y), vline (lines at the x values)
+    style: str = "line"  # line, dashed, dotted, scatter, shade (between y2 and y), vline (lines at the x values)
     y2: np.ndarray = None
     color: tuple = None  # (r, g, b) 0-255, None to use the next color
     right_axis: bool = False
