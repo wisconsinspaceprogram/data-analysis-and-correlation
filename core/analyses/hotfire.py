@@ -97,6 +97,7 @@ def find_hotfire_tests(dataset, values):
     return tests
 
 
+THRUST_SOURCES = ["Load cell", "Chamber pressure x C_F"]
 MR_BASES = ["Total (core + film IPA)", "Core only (film IPA taken out)"]
 
 
@@ -151,6 +152,12 @@ class Hotfire(Analysis):
             Param("skip_start", "Leave out at the burn start [s]", 1.0, group="Averaging",
                   help="The O/F, c*, C_F and Isp efficiencies are averaged over the steady part of the burn"),
             Param("skip_end", "Leave out at the burn end [s]", 0.75, group="Averaging"),
+            Param("thrust_source", "Thrust used for impulse, Isp and exports", THRUST_SOURCES[0], "choice", choices=THRUST_SOURCES,
+                  group="Thrust from chamber pressure",
+                  help="Chamber pressure: F = nozzle efficiency x CEA C_F x Pc x A_t, for when the load cell can't be trusted"),
+            Param("nozzle_eff", "Nozzle (C_F) efficiency for it", 0.97, group="Thrust from chamber pressure",
+                  help="Typically 0.95-0.98. The divergence loss of a 15 deg conical nozzle alone is 0.983. The estimate is "
+                       "always computed and compared with the load cell."),
             Param("throat_in", "LOX venturi throat diameter [in]", 9 / 32, group="Mass flow"),
             Param("cd", "LOX venturi Cd", 0.964, group="Mass flow",
                   help="Mean of the 6 LOX venturi water flows of 02-09-26 (0.93-0.99). The notebook used 0.97."),
@@ -214,7 +221,7 @@ class Hotfire(Analysis):
                 if has_ipa:
                     offsets["ipa_dp"] = float(np.nanmean(ipa_in[zero] - ipa_th[zero]))
 
-        thrust = (lc - offsets["lc"]) * N_PER_LBF  # [N]
+        lc_thrust = (lc - offsets["lc"]) * N_PER_LBF  # [N]
         pc_gauge = chamber - offsets["pc"]  # [psig]
         pc_abs = (pc_gauge + values["ambient_psia"]) * PA_PER_PSI  # [Pa]
         p_amb = values["ambient_psia"] * PA_PER_PSI
@@ -228,10 +235,38 @@ class Hotfire(Analysis):
             notes.append(f"No IPA venturi: the IPA flow is the LOX flow / {values['assumed_of']:g} (assumed O/F), so the O/F and efficiencies "
                          "depend on that guess.")
         mdot_total = mdot_lox + mdot_ipa
-
-        # Whole burn
         tc = t[core]
         burn_time = tc[-1] - tc[0]
+
+        # Steady part of the burn: the averages the performance numbers use
+        s0, s1 = tc[0] + values["skip_start"], tc[-1] - values["skip_end"]
+        steady = (t >= s0) & (t <= s1)
+        steady[:a] = steady[b + 1:] = False
+        if np.count_nonzero(steady) < 3:
+            raise AnalysisError(f"the averaging window is empty: the burn is {burn_time:.2f} s long, and {values['skip_start']:g} s + "
+                                f"{values['skip_end']:g} s are left out")
+        pc = float(np.nanmean(pc_abs[steady]))
+        m_lox = float(np.nanmean(mdot_lox[steady]))
+        m_ipa = float(np.nanmean(mdot_ipa[steady]))
+        m_total = m_lox + m_ipa
+        of_total = m_lox / m_ipa
+        core_only = values["mr_basis"] == MR_BASES[1]
+        of_core = m_lox / (m_ipa * (1 - engine.film_fraction))
+        of_cea = of_core if core_only else of_total
+        At = engine.throat_area
+
+        # Thrust from chamber pressure: F = eta_CF C_F(Pc, O/F) Pc A_t, at the steady O/F (C_F hardly changes with O/F).
+        # Below the CEA table (about 29 psia) the engine isn't running, so it is 0 there.
+        if not 0 < values["nozzle_eff"] <= 1.2:
+            raise AnalysisError("the nozzle efficiency must be between 0 and 1.2")
+        with np.errstate(invalid="ignore"):
+            pc_l = np.clip(np.nan_to_num(pc_abs, nan=0.0), cea.pc[0], cea.pc[-1])
+            cf_t = cea._get("cf_vac", pc_l, np.full_like(pc_l, min(max(of_cea, cea.mr[0]), cea.mr[-1]))) - cea.expansion_ratio * p_amb / pc_l
+            pc_thrust = np.where(pc_abs >= cea.pc[0], np.clip(values["nozzle_eff"] * cf_t * pc_abs * At, 0, None), 0.0)
+        from_pc = values["thrust_source"] == THRUST_SOURCES[1]
+        thrust = pc_thrust if from_pc else lc_thrust
+
+        # Whole burn
         impulse = float(np.trapezoid(thrust[core], tc))
         flow = np.nan_to_num(mdot_total[core], nan=0.0)  # no flow where a pressure drop is negative
         propellant = float(np.trapezoid(flow, tc))
@@ -242,23 +277,10 @@ class Hotfire(Analysis):
             if dp is not None and (negative := int(np.sum(~(dp[core] >= 0)))):
                 notes.append(f"The {name} venturi pressure drop is negative for {negative} samples of the burn; its mass flow is taken as 0 there.".replace("1 samples", "1 sample"))
 
-        # Steady part of the burn: performance and efficiencies
-        s0, s1 = tc[0] + values["skip_start"], tc[-1] - values["skip_end"]
-        steady = (t >= s0) & (t <= s1)
-        steady[:a] = steady[b + 1:] = False
-        if np.count_nonzero(steady) < 3:
-            raise AnalysisError(f"the averaging window is empty: the burn is {burn_time:.2f} s long, and {values['skip_start']:g} s + "
-                                f"{values['skip_end']:g} s are left out")
-        F = float(np.nanmean(thrust[steady]))
-        pc = float(np.nanmean(pc_abs[steady]))
-        m_lox = float(np.nanmean(mdot_lox[steady]))
-        m_ipa = float(np.nanmean(mdot_ipa[steady]))
-        m_total = m_lox + m_ipa
-        of_total = m_lox / m_ipa
-        core_only = values["mr_basis"] == MR_BASES[1]
-        of_core = m_lox / (m_ipa * (1 - engine.film_fraction))
-        of_cea = of_core if core_only else of_total
-        At = engine.throat_area
+        # Efficiencies
+        F_lc = float(np.nanmean(lc_thrust[steady]))
+        F_pc = float(np.nanmean(pc_thrust[steady]))
+        F = F_pc if from_pc else F_lc
         cstar = pc * At / m_total
         cf = F / (pc * At)
         isp = F / (m_total * G0)
@@ -266,6 +288,10 @@ class Hotfire(Analysis):
         cf_ideal = cea.cf(pc, of_cea, p_amb)
         isp_ideal = cstar_ideal * cf_ideal / G0
         eta_cstar, eta_cf = cstar / cstar_ideal, cf / cf_ideal
+        if from_pc:
+            eta_cf = values["nozzle_eff"]  # by construction (up to the averaging), so show exactly what was assumed
+        eta_cf_lc = F_lc / (pc * At) / cf_ideal
+        load_cell_factor = F_pc / F_lc if F_lc > 0 else float("nan")
         notes += [f"CEA: {problem}." for problem in cea.check(pc, of_cea)]
         if abs(engine.contraction_ratio - cea.contraction_ratio) > 0.01 or engine.expansion_ratio != cea.expansion_ratio:
             notes.append(f"The CEA table is for expansion ratio {cea.expansion_ratio:g} and contraction ratio {cea.contraction_ratio:.2f}, but "
@@ -275,6 +301,14 @@ class Hotfire(Analysis):
                          f"{SEPARATION_RATIO:g} x ambient: the flow may separate in the nozzle, so the ideal C_F is not reliable.")
         if eta_cstar > 1 or eta_cf > 1:
             notes.append("An efficiency is above 1: check the sensor zeroing, the venturi Cd values and the engine.")
+        if from_pc:
+            notes.append(f"The thrust is computed from the chamber pressure with a nozzle efficiency of {values['nozzle_eff']:g}, so the C_F "
+                         "efficiency is that assumed value, not a measurement. It is only as good as the chamber pressure reading, and "
+                         "not right during start-up and shutdown, when the nozzle flow may separate.")
+        elif not 0.85 <= load_cell_factor <= 1.15:
+            notes.append(f"The load cell reads {1 / load_cell_factor:.0%} of the thrust the chamber pressure gives (nozzle efficiency "
+                         f"{values['nozzle_eff']:g}). Either the load cell or the chamber pressure is off; 'Chamber pressure x C_F' uses the "
+                         "chamber pressure instead.")
 
         # Efficiencies sample by sample, over the burn (noisy, mostly to see whether they hold steady)
         with np.errstate(invalid="ignore", divide="ignore"):
@@ -284,7 +318,7 @@ class Hotfire(Analysis):
             pc_l = np.clip(pc_t, cea.pc[0], cea.pc[-1])
             of_l = np.clip(np.nan_to_num(of_t, nan=1.0), cea.mr[0], cea.mr[-1])
             eta_cstar_t = np.where(ok, pc_t * At / mdot_total[core] / cea._get("cstar", pc_l, of_l), np.nan)
-            eta_cf_t = np.where(ok, thrust[core] / (pc_t * At) / (cea._get("cf_vac", pc_l, of_l) - cea.expansion_ratio * p_amb / pc_l), np.nan)
+            eta_cf_t = np.where(ok, lc_thrust[core] / (pc_t * At) / (cea._get("cf_vac", pc_l, of_l) - cea.expansion_ratio * p_amb / pc_l), np.nan)
 
         motor = re.sub(r"\s+", "-", (values["motor_name"] or engine.name).strip()) or "Motor"
         note = values["title_note"] or f"Burn {test_index + 1}"
@@ -302,8 +336,12 @@ class Hotfire(Analysis):
             ("Peak thrust", f"{np.nanmax(thrust[core]):,.1f} N ({np.nanmax(thrust[core]) / N_PER_LBF:,.1f} lbf)"),
             ("Propellant used", f"{propellant:.3f} kg (LOX {lox_used:.3f}, IPA {ipa_used:.3f})"),
             ("Isp (whole burn)", f"{number(isp_burn, 4)} s"),
+            ("Thrust from", "chamber pressure x C_F" if from_pc else "the load cell"),
             ("Averaged over", f"{s0 - tc[0]:.2f} s to {s1 - tc[0]:.2f} s into the burn"),
             ("Thrust", f"{F:,.1f} N ({F / N_PER_LBF:,.1f} lbf)"),
+            ("Thrust, load cell", f"{F_lc:,.1f} N ({F_lc / N_PER_LBF:,.1f} lbf)"),
+            ("Thrust, chamber pressure", f"{F_pc:,.1f} N ({F_pc / N_PER_LBF:,.1f} lbf), nozzle efficiency {values['nozzle_eff']:g}"),
+            ("Load cell factor", f"{load_cell_factor:.3f} (chamber pressure thrust / load cell)"),
             ("Chamber pressure", f"{pc / PA_PER_PSI - values['ambient_psia']:,.1f} psig ({pc / PA_PER_PSI:,.1f} psia)"),
             ("LOX mass flow", f"{m_lox:.4f} kg/s"),
             ("IPA mass flow", f"{m_ipa:.4f} kg/s" + ("" if has_ipa else " (assumed O/F)")),
@@ -311,7 +349,8 @@ class Hotfire(Analysis):
             ("O/F (total IPA)", f"{of_total:.3f}"),
             ("O/F (core IPA)", f"{of_core:.3f} (film {engine.film_fraction:.1%} of the IPA, from the injector holes)"),
             ("c* efficiency", f"{eta_cstar:.3f}" + (f" (system-model uses {engine.model_eta_cstar:g})" if engine.model_eta_cstar else "")),
-            ("C_F efficiency", f"{eta_cf:.3f}"),
+            ("C_F efficiency", f"{eta_cf:.3f}" + (" (assumed)" if from_pc else "")),
+            ("C_F efficiency, load cell", f"{eta_cf_lc:.3f}"),
             ("Isp efficiency", f"{eta_cstar * eta_cf:.3f}"),
         ]
         if values["zero_offsets"]:
@@ -321,7 +360,7 @@ class Hotfire(Analysis):
         table = [
             ["", "Measured", f"CEA ideal (O/F {of_cea:.3f})", "Efficiency"],
             ["c* [m/s]", f"{cstar:,.1f}", f"{cstar_ideal:,.1f}", f"{eta_cstar:.3f}"],
-            ["C_F", f"{cf:.4f}", f"{cf_ideal:.4f}", f"{eta_cf:.3f}"],
+            ["C_F" + (" (assumed)" if from_pc else ""), f"{cf:.4f}", f"{cf_ideal:.4f}", f"{eta_cf:.3f}"],
             ["Isp [s]", f"{isp:.1f}", f"{isp_ideal:.1f}", f"{eta_cstar * eta_cf:.3f}"],
         ]
 
@@ -336,14 +375,17 @@ class Hotfire(Analysis):
             of_shown = mdot_lox[shown] / mdot_ipa[shown]
         of_shown[~np.isfinite(of_shown) | (mdot_total[shown] < 0.05 * m_total)] = np.nan  # O/F means nothing with almost no flow
         plots = [
-            Plot("Thrust vs Time" + suffix, xlabel, "Thrust [N]", [Series("Thrust", t[shown], thrust[shown], color=(20, 20, 20)), window_lines]),
+            Plot("Thrust vs Time" + suffix, xlabel, "Thrust [N]",
+                 [Series("Load cell" + (" (used)" if not from_pc else ""), t[shown], lc_thrust[shown], color=(20, 20, 20)),
+                  Series(f"From chamber pressure, nozzle eff. {values['nozzle_eff']:g}" + (" (used)" if from_pc else ""), t[shown],
+                         pc_thrust[shown], color=(214, 39, 40)), window_lines]),
             Plot("Pressure vs Time" + suffix, xlabel, "Pressure [psig]", pressures + [window_lines]),
             Plot("Mass Flow Rate vs Time" + suffix, xlabel, "Mass Flow Rate [kg/s]",
                  [Series("LOX", t[shown], mdot_lox[shown]), Series("IPA" + ("" if has_ipa else " (assumed O/F)"), t[shown], mdot_ipa[shown]),
                   Series("Total", t[shown], mdot_total[shown]), Series("O/F (total)", t[shown], of_shown, right_axis=True, color=(230, 200, 40)),
                   window_lines], y2label="O/F"),
             Plot("Efficiencies vs Time" + suffix, xlabel, "Efficiency",
-                 [Series("c* efficiency", tc, eta_cstar_t), Series("C_F efficiency", tc, eta_cf_t), window_lines]),
+                 [Series("c* efficiency", tc, eta_cstar_t), Series("C_F efficiency (load cell)", tc, eta_cf_t), window_lines]),
         ]
 
         curve_t = tc - tc[0]
@@ -355,12 +397,15 @@ class Hotfire(Analysis):
                            values["delays"], propellant, propellant + values["hardware_kg"], values["manufacturer"],
                            comments=[f"{engine.name} {note}, {dataset.path.name}" + (f", {dataset.clock(tc[0])}" if dataset.has_clock else ""),
                                      f"Burn time {burn_time:.3f} s, total impulse {impulse:.1f} N-s, Isp {number(isp_burn, 4)} s",
+                                     "Thrust from " + (f"chamber pressure x C_F, nozzle efficiency {values['nozzle_eff']:g}" if from_pc else "the load cell"),
                                      f"Written by data-analysis-and-correlation on {datetime.now():%Y-%m-%d}"])
 
         def write_curve(path):
             write_plain_csv(path, {
                 "Time (s)": curve_t,
                 "Thrust [N]": thrust[core],
+                "Load Cell Thrust [N]": lc_thrust[core],
+                "Chamber Pressure Thrust [N]": pc_thrust[core],
                 "Chamber Pressure [psig]": pc_gauge[core],
                 "LOX Mass Flow [kg/s]": mdot_lox[core],
                 "IPA Mass Flow [kg/s]": mdot_ipa[core],
@@ -375,10 +420,12 @@ class Hotfire(Analysis):
                 "Engine": engine.name, "Source": dataset.path.name, "Burn": test_index + 1,
                 "Burn Start": dataset.clock(tc[0]) if dataset.has_clock else f"{tc[0]:.3f} s",
                 "Burn Time [s]": burn_time, "Total Impulse [N-s]": impulse, "Propellant [kg]": propellant, "Isp Whole Burn [s]": isp_burn,
-                "Window Start [s]": s0 - tc[0], "Window End [s]": s1 - tc[0], "Thrust [N]": F, "Chamber Pressure [psia]": pc / PA_PER_PSI,
+                "Window Start [s]": s0 - tc[0], "Window End [s]": s1 - tc[0], "Thrust Source": values["thrust_source"], "Thrust [N]": F,
+                "Load Cell Thrust [N]": F_lc, "Chamber Pressure Thrust [N]": F_pc, "Nozzle Efficiency For It": values["nozzle_eff"],
+                "Load Cell Factor": load_cell_factor, "C_F Efficiency Load Cell": eta_cf_lc, "Chamber Pressure [psia]": pc / PA_PER_PSI,
                 "LOX Mass Flow [kg/s]": m_lox, "IPA Mass Flow [kg/s]": m_ipa, "IPA Measured": has_ipa, "O/F Total": of_total, "O/F Core": of_core,
                 "O/F Used For CEA": of_cea, "c* [m/s]": cstar, "c* CEA [m/s]": cstar_ideal, "c* Efficiency": eta_cstar,
-                "C_F": cf, "C_F CEA": cf_ideal, "C_F Efficiency": eta_cf, "Isp [s]": isp, "Isp CEA [s]": isp_ideal,
+                "C_F": cf, "C_F CEA": cf_ideal, "C_F Efficiency": eta_cf, "C_F Assumed": from_pc, "Isp [s]": isp, "Isp CEA [s]": isp_ideal,
                 "Isp Efficiency": eta_cstar * eta_cf, "Ambient [psia]": values["ambient_psia"], "Throat Diameter [in]": engine.throat_d_in,
                 "LOX Venturi Cd": values["cd"], "IPA Venturi Cd": values["ipa_cd"], "Zeroed": bool(values["zero_offsets"]),
             }

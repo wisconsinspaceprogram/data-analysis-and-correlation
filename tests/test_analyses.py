@@ -93,7 +93,11 @@ def test_hotfire_efficiencies_and_exports(tmp_path):
     assert s["C_F efficiency"] == f"{eta_cf:.3f}"
     assert s["Isp efficiency"] == f"{eta_cstar * eta_cf:.3f}"
     assert result.table[1][1] == f"{pc * At / m:,.1f}" and result.table[3][1] == f"{F / (m * G0):.1f}"
-    assert not result.notes
+    # 500 lbf at 350 psig is the 3-29-26 mismatch, so the load cell is flagged against the chamber pressure thrust
+    F_pc = 0.97 * cea.cf(pc, m_lox / m_ipa, 14.696 * PA_PER_PSI) * pc * At
+    assert s["Load cell factor"].startswith(f"{F_pc / F:.3f}")
+    assert s["C_F efficiency, load cell"] == f"{eta_cf:.3f}"
+    assert len(result.notes) == 1 and result.notes[0].startswith(f"The load cell reads {F / F_pc:.0%}")
 
     # The efficiency sample by sample is the same number through the steady burn
     eff = next(p for p in result.plots if p.title.startswith("Efficiencies"))
@@ -131,6 +135,33 @@ def test_hotfire_efficiencies_and_exports(tmp_path):
     assert len(rows) == 1 and rows[0]["Engine"] == "Flamingo-1"
     assert float(rows[0]["c* Efficiency"]) == pytest.approx(eta_cstar, rel=1e-9)
     assert float(rows[0]["O/F Total"]) == pytest.approx(m_lox / m_ipa, rel=1e-9)
+
+
+def test_hotfire_thrust_from_chamber_pressure(tmp_path):
+    analysis = BY_NAME["Hotfire"]
+    data = engine_data()
+    values = values_for(analysis, data, engine="Flamingo-1", thrust_source="Chamber pressure x C_F", nozzle_eff=0.95)
+    result = analysis.run(data, values)
+    s = dict(result.summary)
+    pc = (350 + 14.696) * PA_PER_PSI
+    At = np.pi / 4 * (1.314 * 0.0254) ** 2
+    m_lox = 0.964 * np.pi * (9 / 32 * 0.0254 / 2) ** 2 * np.sqrt(2 * 1152 * 40 * PA_PER_PSI)
+    m_ipa = 0.989 * np.pi * (5 / 16 * 0.0254 / 2) ** 2 * np.sqrt(2 * 786 * 30 * PA_PER_PSI)
+    cea = cea_table()
+    F_pc = 0.95 * cea.cf(pc, m_lox / m_ipa, 14.696 * PA_PER_PSI) * pc * At
+    on_time = 7.0 - 1 / 50 / 2  # Pc is 0 (zeroed) at the last burn sample, so the same ramp as the load cell
+    assert s["Thrust"].startswith(f"{F_pc:,.1f} N")
+    assert s["Total impulse"] == f"{F_pc * on_time:,.0f} N-s"
+    assert s["C_F efficiency"] == "0.950 (assumed)"
+    m = m_lox + m_ipa
+    assert s["Isp efficiency"] == f"{pc * At / m / cea.cstar(pc, m_lox / m_ipa) * 0.95:.3f}"
+    assert any("nozzle efficiency of 0.95" in n for n in result.notes)
+    # Before the burn (chamber at ambient) the estimate is 0, not a negative overexpanded C_F
+    estimate = next(x for x in result.plots[0].series if x.label.startswith("From chamber pressure"))
+    assert np.nanmin(estimate.y) == 0 and np.nanmax(estimate.y) == pytest.approx(F_pc, rel=1e-6)
+    result.exports[0].write(tmp_path / "m.eng")
+    first = [l for l in (tmp_path / "m.eng").read_text().splitlines() if l.startswith("   ")][0]
+    assert float(first.split()[1]) == pytest.approx(F_pc, abs=0.01)
 
 
 def test_hotfire_without_zeroing_or_an_ipa_venturi():
