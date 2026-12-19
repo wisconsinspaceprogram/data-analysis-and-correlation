@@ -71,8 +71,8 @@ def tmp_out(tmp_path_factory):
 @needs(HOTFIRE_RUN2)
 def test_hotfire_matches_notebook(tmp_out):
     combined = combine.combine_logs(combine.daq_logs_in(HOTFIRE_RUN2), tmp_out / "run2.csv")
-    # Set up like the notebook: nothing zeroed, its venturi Cd, and the IPA flow = the LOX flow (O/F 1)
-    data, values, result = run("Hotfire", combined, {"zero_offsets": False, "cd": 0.97, "ipa_venturi_inlet": "",
+    # Set up like the notebook: nothing zeroed, its venturi Cd without the beta term, and the IPA flow = the LOX flow (O/F 1)
+    data, values, result = run("Hotfire", combined, {"zero_offsets": False, "cd": 0.97, "inlet_in": 0, "ipa_venturi_inlet": "",
                                                     "ipa_venturi_throat": "", "assumed_of": 1.0})
 
     # Burns found the same way as the notebook's split_tests

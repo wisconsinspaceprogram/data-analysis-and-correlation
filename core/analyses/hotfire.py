@@ -101,13 +101,21 @@ THRUST_SOURCES = ["Load cell", "Chamber pressure x C_F"]
 MR_BASES = ["Total (core + film IPA)", "Core only (film IPA taken out)"]
 
 
-def venturi_flow(inlet, throat, offset, throat_in, cd, rho):
-    """Mass flow [kg/s] from a venturi's inlet and throat pressures [psi]: Cd A sqrt(2 rho dP), with the zero
-    offset of dP [psi] taken out. NaN where the pressure drop is negative."""
+def venturi_flow(inlet, throat, offset, throat_in, inlet_in, cd, rho):
+    """Mass flow [kg/s] from a venturi's inlet and throat pressures [psi]:
+
+        m = Cd A_t sqrt(2 rho dP / (1 - beta^4)),  beta = throat / inlet diameter
+
+    the same Cd definition as the venturi water-flow analysis (ideal = A1 A2 sqrt(2 rho dP / (A1^2 - A2^2))),
+    so its Cd values can be used here. inlet_in = 0 leaves out the 1 / sqrt(1 - beta^4) term, as the old hotfire
+    notebook did. The zero offset of dP [psi] is taken out. NaN where the pressure drop is negative."""
     dp = (inlet - throat - offset) * PA_PER_PSI
     area = np.pi * (throat_in * M_PER_IN / 2) ** 2
+    beta4 = (throat_in / inlet_in) ** 4 if inlet_in else 0.0
+    if beta4 >= 1:
+        raise AnalysisError(f"the venturi throat ({throat_in:g} in) must be smaller than its inlet ({inlet_in:g} in)")
     with np.errstate(invalid="ignore"):
-        return cd * area * np.sqrt(2 * rho * dp), dp
+        return cd * area * np.sqrt(2 * rho * dp / (1 - beta4)), dp
 
 
 class Hotfire(Analysis):
@@ -115,7 +123,7 @@ class Hotfire(Analysis):
     uses_tests = True
     description = (
         "Finds each burn from the load cell. Computes thrust, impulse, the LOX and IPA mass flows from the venturis "
-        "(m = Cd A sqrt(2 rho dP)), the measured O/F, Isp, and the c*, C_F and Isp efficiencies against CEA for the "
+        "(m = Cd A sqrt(2 rho dP / (1 - beta^4))), the measured O/F, Isp, and the c*, C_F and Isp efficiencies against CEA for the "
         "chosen engine. Exports the thrust curve as a RASP .eng file (OpenRocket) and as a CSV."
     )
 
@@ -159,10 +167,13 @@ class Hotfire(Analysis):
                   help="Typically 0.95-0.98. The divergence loss of a 15 deg conical nozzle alone is 0.983. The estimate is "
                        "always computed and compared with the load cell."),
             Param("throat_in", "LOX venturi throat diameter [in]", 9 / 32, group="Mass flow"),
+            Param("inlet_in", "LOX venturi inlet diameter [in]", 0.5, group="Mass flow",
+                  help="For the 1 / sqrt(1 - beta^4) term, as in the water flow Cd. 0 leaves it out (the old notebook)."),
             Param("cd", "LOX venturi Cd", 0.964, group="Mass flow",
                   help="Mean of the 6 LOX venturi water flows of 02-09-26 (0.93-0.99). The notebook used 0.97."),
             Param("rho_lox", "LOX density [kg/m^3]", 1152.0, group="Mass flow"),
             Param("ipa_throat_in", "IPA venturi throat diameter [in]", 5 / 16, group="Mass flow"),
+            Param("ipa_inlet_in", "IPA venturi inlet diameter [in]", 0.5, group="Mass flow"),
             Param("ipa_cd", "IPA venturi Cd", 0.989, group="Mass flow",
                   help="Mean of the 2 IPA venturi water flows of 02-09-26 (0.96-1.02)"),
             Param("rho_ipa", "IPA density [kg/m^3]", 786.0, group="Mass flow"),
@@ -225,9 +236,9 @@ class Hotfire(Analysis):
         pc_gauge = chamber - offsets["pc"]  # [psig]
         pc_abs = (pc_gauge + values["ambient_psia"]) * PA_PER_PSI  # [Pa]
         p_amb = values["ambient_psia"] * PA_PER_PSI
-        mdot_lox, dp_lox = venturi_flow(lox_in, lox_th, offsets["lox_dp"], values["throat_in"], values["cd"], values["rho_lox"])
+        mdot_lox, dp_lox = venturi_flow(lox_in, lox_th, offsets["lox_dp"], values["throat_in"], values["inlet_in"], values["cd"], values["rho_lox"])
         if has_ipa:
-            mdot_ipa, dp_ipa = venturi_flow(ipa_in, ipa_th, offsets["ipa_dp"], values["ipa_throat_in"], values["ipa_cd"], values["rho_ipa"])
+            mdot_ipa, dp_ipa = venturi_flow(ipa_in, ipa_th, offsets["ipa_dp"], values["ipa_throat_in"], values["ipa_inlet_in"], values["ipa_cd"], values["rho_ipa"])
         else:
             if values["assumed_of"] <= 0:
                 raise AnalysisError("the assumed O/F must be above 0")

@@ -75,8 +75,8 @@ def test_hotfire_efficiencies_and_exports(tmp_path):
     assert s["Total impulse"] == f"{F * on_time:,.0f} N-s"
     assert s["Zero offsets taken out"] == "load cell -10.00 lbs, chamber -1.00 psi, LOX venturi dP -3.00 psi, IPA venturi dP -4.00 psi"
 
-    m_lox = 0.964 * np.pi * (9 / 32 * 0.0254 / 2) ** 2 * np.sqrt(2 * 1152 * 40 * PA_PER_PSI)
-    m_ipa = 0.989 * np.pi * (5 / 16 * 0.0254 / 2) ** 2 * np.sqrt(2 * 786 * 30 * PA_PER_PSI)
+    m_lox = 0.964 * np.pi * (9 / 32 * 0.0254 / 2) ** 2 * np.sqrt(2 * 1152 * 40 * PA_PER_PSI / (1 - (0.28125 / 0.5) ** 4))
+    m_ipa = 0.989 * np.pi * (5 / 16 * 0.0254 / 2) ** 2 * np.sqrt(2 * 786 * 30 * PA_PER_PSI / (1 - (0.3125 / 0.5) ** 4))
     assert s["LOX mass flow"] == f"{m_lox:.4f} kg/s" and s["IPA mass flow"] == f"{m_ipa:.4f} kg/s"
     assert s["O/F (total IPA)"] == f"{m_lox / m_ipa:.3f}"
     engine = ENGINES["Flamingo-1"]
@@ -145,8 +145,8 @@ def test_hotfire_thrust_from_chamber_pressure(tmp_path):
     s = dict(result.summary)
     pc = (350 + 14.696) * PA_PER_PSI
     At = np.pi / 4 * (1.314 * 0.0254) ** 2
-    m_lox = 0.964 * np.pi * (9 / 32 * 0.0254 / 2) ** 2 * np.sqrt(2 * 1152 * 40 * PA_PER_PSI)
-    m_ipa = 0.989 * np.pi * (5 / 16 * 0.0254 / 2) ** 2 * np.sqrt(2 * 786 * 30 * PA_PER_PSI)
+    m_lox = 0.964 * np.pi * (9 / 32 * 0.0254 / 2) ** 2 * np.sqrt(2 * 1152 * 40 * PA_PER_PSI / (1 - (0.28125 / 0.5) ** 4))
+    m_ipa = 0.989 * np.pi * (5 / 16 * 0.0254 / 2) ** 2 * np.sqrt(2 * 786 * 30 * PA_PER_PSI / (1 - (0.3125 / 0.5) ** 4))
     cea = cea_table()
     F_pc = 0.95 * cea.cf(pc, m_lox / m_ipa, 14.696 * PA_PER_PSI) * pc * At
     on_time = 7.0 - 1 / 50 / 2  # Pc is 0 (zeroed) at the last burn sample, so the same ramp as the load cell
@@ -169,7 +169,7 @@ def test_hotfire_without_zeroing_or_an_ipa_venturi():
     data = engine_data()
     s = dict(analysis.run(data, values_for(analysis, data, zero_offsets=False)).summary)
     assert s["Thrust"] == f"{490 * N_PER_LBF:,.1f} N (490.0 lbf)"  # read as is
-    m_lox = 0.964 * np.pi * (9 / 32 * 0.0254 / 2) ** 2 * np.sqrt(2 * 1152 * 37 * PA_PER_PSI)  # the -3 psi offset left in
+    m_lox = 0.964 * np.pi * (9 / 32 * 0.0254 / 2) ** 2 * np.sqrt(2 * 1152 * 37 * PA_PER_PSI / (1 - (0.28125 / 0.5) ** 4))  # the -3 psi offset left in
     assert s["LOX mass flow"] == f"{m_lox:.4f} kg/s"
 
     no_ipa = analysis.run(data, values_for(analysis, data, ipa_venturi_inlet="", ipa_venturi_throat="", assumed_of=1.25))

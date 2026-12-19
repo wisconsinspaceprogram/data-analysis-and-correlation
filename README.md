@@ -68,7 +68,8 @@ chamber diameter and nozzle as Flamingo-2; its chamber is 0.25 in longer.
   flowing. On 3-29-26 these offsets were -9.8 lbs, -0.8 psi, -3.8 psi and -4.2 psi. The venturi offsets alone
   change the mass flows by 6-8 %. The venturi Cd values were found from the water flows with zeroed
   pressures too.
-- **Mass flows:** both venturis use `m = Cd A sqrt(2 rho dP)`. The Cd defaults are the means from the
+- **Mass flows:** both venturis use `m = Cd A_t sqrt(2 rho dP / (1 - beta^4))`, the same Cd definition as
+  the water-flow analysis (beta = throat / inlet diameter, inlets 0.5 in). The Cd defaults are the means from the
   02-09-26 water flows: 0.964 for LOX and 0.989 for IPA. If there is no IPA venturi, an assumed O/F is used.
 - **Averaging:** the performance numbers are averages over the steady part of the burn. By default that
   leaves out the first 1 s and the last 0.75 s.
