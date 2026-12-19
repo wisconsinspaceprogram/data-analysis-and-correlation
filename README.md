@@ -118,15 +118,19 @@ name to pick from.
   flows. The detected timeline is in the notes and can be typed into the form instead.
 - **System model:** `core/coldflow_model.py` runs the model's own stand network (`model/stand.py`) with
   water in both legs and the chamber held at ambient, through that timeline, and draws its predicted tank,
-  venturi inlet and manifold pressures, flows and jet force over the data (dotted: the model as it is;
+  venturi inlet and manifold pressures, flows and jet force over the data (dotted: the model's design values;
   dashed: calibrated). The bottle pressure and the water fill of each tank weren't logged; they are inputs.
 - **Calibration:** `CALIBRATED` in `core/analyses/cold_flow.py`, from the 10-24-26 cold flows. It changes only
   the inputs of the model's existing elements: injector Cd scale, extra K upstream and downstream of each
-  venturi inlet PT and the regulator droop. The LOX tank volume (30.5 L, from the blowdowns) is a measured
-  input, not a calibration: uncalibrated runs use it too (`lox_tank_l=0` gives the model's own 45 L).
+  venturi inlet PT and the regulator droop. The system model carries the same values as its stand default
+  (`StandCalibration` in `config/stand.py`, system-model 009ab63); this program always builds the stand from
+  the design values (`design_spec()`, `StandCalibration.none()`) and applies `Calibration` on top, so
+  `CALIBRATED` here reproduces the model's own calibrated stand exactly (a test checks it). The LOX tank volume
+  (30.5 L, from the blowdowns) is a measured input, not a calibration: uncalibrated runs use it too.
   `Calibration.regulator_droop_form` picks the
   droop: `volume` (psi per L/s of N2 out of the regulator, the one fitted), `mass` (psi per g/s) or `chart`
-  (the Aqua 873 chart's quadratic droop scaled). `tools/fit_cold_flow.py` refits the liquid side.
+  (the Aqua 873 chart's quadratic droop scaled). `tools/fit_cold_flow.py` refits the liquid side; copy new
+  values into the system model's `StandCalibration` too.
 - **Hotfire setpoint:** optional. Runs the model's stand hotfire (Flamingo-2, LOX/IPA, fresh bottle) with
   the same calibration and searches the regulator setpoint that gives the target mean chamber pressure.
 

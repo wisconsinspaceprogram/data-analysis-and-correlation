@@ -97,7 +97,7 @@ class Calibration:
                                             # setpoint at the chart's maximum flow (the chart itself is 0.10)
     lox_tank_l: float = 30.5            # LOX tank volume [L] for the hotfire, from the 10-24-26 blowdowns; it is
                                         # a measured volume, so the uncalibrated model uses it too. 0 = the
-                                        # model's own 45 L, which was never measured
+                                        # model's own (also 30.5 L since the model took the calibration)
 
     @property
     def is_nominal(self):
@@ -136,11 +136,19 @@ def water(m):
     return m.Liquid("Water", rho=WATER_RHO, mu=WATER_MU, p_vap=WATER_P_VAP)
 
 
+def design_spec(m=None):
+    """The model's StandSpec with its design values. The system model now carries the 10-24-26 cold-flow
+    calibration as its stand default; Calibration here is applied on top of the design values, so it starts
+    from StandCalibration.none(). CALIBRATED on the design values reproduces the model's calibrated stand."""
+    m = m or _import_model()
+    return replace(m.stand_cfg.StandSpec(), calibration=m.stand_cfg.StandCalibration.none())
+
+
 def build(setup, m=None):
     """The model's stand network for this test, with water, the nozzle off and the calibration applied"""
     m = m or _import_model()
     engine = m.ENGINES[setup.engine]
-    spec = replace(m.stand_cfg.StandSpec(), bottle_volume=setup.bottle_volume_l * 1e-3,
+    spec = replace(design_spec(m), bottle_volume=setup.bottle_volume_l * 1e-3,
                    bottle_pressure=psig(setup.bottle_psig), bottle_temperature=setup.bottle_temperature,
                    regulator_setpoint=psig(setup.setpoint_psig), lox_tank_volume=setup.lox_tank_l * 1e-3,
                    ipa_tank_volume=setup.ipa_tank_l * 1e-3, lox_fill=setup.lox_fill, ipa_fill=setup.ipa_fill)
@@ -406,7 +414,7 @@ def run_hotfire(setpoint_psig, calibration, burn_time=7.0, engine="Flamingo-2"):
     """The model's stand hotfire (model/stand.py) at this regulator setpoint, with the calibration. Returns
     (HotfireResult, stats dict in SI)"""
     m = _import_model()
-    spec = replace(m.stand_cfg.StandSpec(), regulator_setpoint=psig(setpoint_psig))
+    spec = replace(design_spec(m), regulator_setpoint=psig(setpoint_psig))
     if calibration is not None and calibration.lox_tank_l:
         spec = replace(spec, lox_tank_volume=calibration.lox_tank_l * 1e-3)
     test = m.stand_cfg.HotfireTest(f"{burn_time:g} s burn", burn_time)

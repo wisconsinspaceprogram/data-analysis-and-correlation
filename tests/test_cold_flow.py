@@ -1,12 +1,14 @@
 """The cold flow analysis on made-up data, the new log format (clock column), and the system model hookup"""
 
+from dataclasses import replace
+
 import numpy as np
 import pytest
 
 from core import coldflow_model as cm
 from core import dataset, log_reader
 from core.analyses import BY_NAME
-from core.analyses.cold_flow import PSI, detect_timeline, format_timeline, parse_timeline
+from core.analyses.cold_flow import CALIBRATED, PSI, detect_timeline, format_timeline, parse_timeline
 from tests.helpers import write_daq_log
 from tests.test_analyses import make, values_for
 
@@ -183,8 +185,19 @@ def test_droop_forms():
 @pytest.mark.skipif(not HAS_MODEL, reason="external/system-model isn't checked out (git submodule update --init)")
 def test_hotfire_with_no_calibration_is_the_model_itself():
     m = cm._import_model()
-    # lox_tank_l=0 keeps the model's own tank; the default is the measured 30.5 L
-    ours, s_ours = cm.run_hotfire(650.0, cm.Calibration(lox_tank_l=0.0), burn_time=3.0)
-    spec = m.stand_cfg.StandSpec()
+    ours, s_ours = cm.run_hotfire(650.0, cm.Calibration(), burn_time=3.0)
+    spec = replace(m.stand_cfg.StandSpec(), calibration=m.stand_cfg.StandCalibration.none())
     theirs = m.stand.run_hotfire(m.ENGINES["Flamingo-2"], m.stand_cfg.HotfireTest("3 s burn", 3.0), spec)
     assert s_ours["pc_mean"] == pytest.approx(m.stand.stats(theirs)["pc_mean"], rel=1e-9)
+
+
+@pytest.mark.skipif(not HAS_MODEL, reason="external/system-model isn't checked out (git submodule update --init)")
+def test_calibrated_matches_the_models_own_calibrated_stand():
+    """CALIBRATED on the design values is the stand calibration the system model carries by default"""
+    m = cm._import_model()
+    ours, s_ours = cm.run_hotfire(650.0, cm.Calibration(**CALIBRATED), burn_time=3.0)
+    theirs = m.stand.run_hotfire(m.ENGINES["Flamingo-2"], m.stand_cfg.HotfireTest("3 s burn", 3.0),
+                                 m.stand_cfg.StandSpec())
+    s_theirs = m.stand.stats(theirs)
+    for k in ("pc_mean", "lox_tank", "ipa_tank", "mdot_lox", "mdot_ipa"):
+        assert s_ours[k] == pytest.approx(s_theirs[k], rel=1e-9), k
