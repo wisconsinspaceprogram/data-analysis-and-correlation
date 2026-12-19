@@ -185,7 +185,8 @@ def test_droop_forms():
 @pytest.mark.skipif(not HAS_MODEL, reason="external/system-model isn't checked out (git submodule update --init)")
 def test_hotfire_with_no_calibration_is_the_model_itself():
     m = cm._import_model()
-    ours, s_ours = cm.run_hotfire(650.0, cm.Calibration(), burn_time=3.0)
+    sp = m.stand_cfg.to_psig(m.stand_cfg.StandSpec().regulator_setpoint)     # the model's default setpoint
+    ours, s_ours = cm.run_hotfire(sp, cm.Calibration(), burn_time=3.0)
     spec = replace(m.stand_cfg.StandSpec(), calibration=m.stand_cfg.StandCalibration.none())
     theirs = m.stand.run_hotfire(m.ENGINES["Flamingo-2"], m.stand_cfg.HotfireTest("3 s burn", 3.0), spec)
     assert s_ours["pc_mean"] == pytest.approx(m.stand.stats(theirs)["pc_mean"], rel=1e-9)
@@ -195,9 +196,11 @@ def test_hotfire_with_no_calibration_is_the_model_itself():
 def test_calibrated_matches_the_models_own_calibrated_stand():
     """CALIBRATED on the design values is the stand calibration the system model carries by default"""
     m = cm._import_model()
-    ours, s_ours = cm.run_hotfire(650.0, cm.Calibration(**CALIBRATED), burn_time=3.0)
-    theirs = m.stand.run_hotfire(m.ENGINES["Flamingo-2"], m.stand_cfg.HotfireTest("3 s burn", 3.0),
-                                 m.stand_cfg.StandSpec())
+    spec = m.stand_cfg.StandSpec()
+    assert m.stand_cfg.to_psig(spec.regulator_setpoint) == pytest.approx(812.0)      # the calibrated setpoint
+    ours, s_ours = cm.run_hotfire(m.stand_cfg.to_psig(spec.regulator_setpoint), cm.Calibration(**CALIBRATED),
+                                  burn_time=3.0)
+    theirs = m.stand.run_hotfire(m.ENGINES["Flamingo-2"], m.stand_cfg.HotfireTest("3 s burn", 3.0), spec)
     s_theirs = m.stand.stats(theirs)
     for k in ("pc_mean", "lox_tank", "ipa_tank", "mdot_lox", "mdot_ipa"):
         assert s_ours[k] == pytest.approx(s_theirs[k], rel=1e-9), k
