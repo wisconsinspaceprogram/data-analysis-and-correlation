@@ -1,4 +1,4 @@
-"""Venturi water flow: discharge coefficient against Reynolds number. From 'Venturi Water Flow Analysis/Venturi Water Flow Analysis.ipynb'.
+"""Venturi water flow: discharge coefficient against Reynolds number. From 'legacy/Venturi Water Flow Analysis.ipynb'.
 
 One run is one venturi (one folder of logs). Points can be kept on the Cd-Re plot to compare venturis, like
 the notebook's plot of the LOX and IPA venturis together.

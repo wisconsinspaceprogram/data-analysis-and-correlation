@@ -1,4 +1,4 @@
-"""LOX / LN2 boiloff: heat leak and boiloff rate of the tank. From 'LOX Boiloff Analysis/LOX Boiloff.ipynb'.
+"""LOX / LN2 boiloff: heat leak and boiloff rate of the tank. From 'legacy/LOX Boiloff.ipynb'.
 
 This keeps the notebook's equations so its numbers can be reproduced, with two fixes that are listed in the
 notes (the height loss per hour, and the units of dP/dT). The notes also list what in the method is

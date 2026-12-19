@@ -2,10 +2,11 @@
 
 A desktop tool for looking at WISP test stand data and running the standard analyses on it.
 It brings together the data viewer from the Half Badger test stand app (V4.5) and the
-analysis scripts and notebooks that used to live in this folder.
+analysis scripts and notebooks that used to live in this folder (now in `legacy/`).
 
-Test data is **not** stored in this repository. Keep your CSVs locally; `.gitignore`
-excludes `*.csv`, `*.png` and `*.eng`.
+Test data is **not** stored in this repository. Keep it locally in `data/`, one folder per analysis
+(`data/hotfire/3-29-26/...`, `data/venturi_water_flow/...` and so on). `.gitignore` excludes `data/`,
+`*.csv`, `*.png` and `*.eng`.
 
 ## Running it
 
@@ -19,7 +20,7 @@ python main.py
 ```
 
 Run the tests with `python -m pytest`. `tests/test_regression_local.py` compares the new code
-with the original notebooks using the local data; it skips itself when that data isn't there.
+with the original notebooks in `legacy/` using the data in `data/`; it skips itself when that data isn't there.
 
 ## Data tab
 
@@ -124,7 +125,8 @@ The raw data is still plotted.
     dm/dt expression, and the full-tank assumption. The numbers otherwise match the notebook.
 - **Venturi**: the plot titles name the venturi.
 
-The original scripts and notebooks are kept unchanged in their analysis folders for reference.
+The original scripts and notebooks are kept unchanged in `legacy/` for reference. The app doesn't run them;
+the regression tests take their functions out to check the new code against.
 
 ## Layout
 
@@ -142,6 +144,8 @@ core/plot_export.py     matplotlib PNG export
 core/analyses/          one module per analysis
 tests/                  pytest suite
 tools/make_cea_table.py rebuilds the CEA table (Python 3.12 + rocketcea)
+legacy/                 the original notebooks and scripts (reference only)
+data/                   local test data, one folder per analysis (not in the repo)
 ```
 
 To add an analysis, subclass `core.analyses.base.Analysis`, declare its `params` and

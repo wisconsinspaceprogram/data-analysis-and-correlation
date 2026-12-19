@@ -1,5 +1,5 @@
 """Hotfire: thrust, pressures, mass flows, impulse, Isp and the c* / C_F efficiencies of each burn.
-From 'Hotfire Analysis/Hotfire Analysis.ipynb', without its thrust x 2 (the load cell reads the full thrust).
+From 'legacy/Hotfire Analysis.ipynb', without its thrust x 2 (the load cell reads the full thrust).
 
 The burns are found from the load cell (split_hotfire_tests), which the engine thermal correlation uses too.
 """

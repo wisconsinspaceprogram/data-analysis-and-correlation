@@ -1,4 +1,4 @@
-"""Battery depletion: the ECU battery voltage over a day. From 'Battery Depletion Analysis/Battery_Depletion.py'."""
+"""Battery depletion: the ECU battery voltage over a day. From 'legacy/Battery_Depletion.py'."""
 
 import numpy as np
 

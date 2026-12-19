@@ -1,4 +1,4 @@
-"""COPV fill: COPV pressure and temperature during each fill. From 'COPV Fill Thermal Analysis/COPV Fill Correlation.ipynb'."""
+"""COPV fill: COPV pressure and temperature during each fill. From 'legacy/COPV Fill Correlation.ipynb'."""
 
 import numpy as np
 

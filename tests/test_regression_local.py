@@ -22,11 +22,13 @@ from core.analyses.hotfire import split_hotfire_tests
 from core.analyses.venturi import split_venturi_tests
 
 ROOT = Path(__file__).resolve().parents[1]
-HOTFIRE_RUN2 = ROOT / "Hotfire Analysis" / "3-29-26" / "Run 2"
-LOX_BOILOFF = ROOT / "LOX Boiloff Analysis"
-COPV = ROOT / "COPV Fill Thermal Analysis"
-VENTURI = ROOT / "Venturi Water Flow Analysis" / "02-09-26"
-BATTERY = ROOT / "Battery Depletion Analysis" / "2026-04-23_10-12-25_ECU_RX.csv"
+DATA = ROOT / "data"
+LEGACY = ROOT / "legacy"
+HOTFIRE_RUN2 = DATA / "hotfire" / "3-29-26" / "Run 2"
+LOX_BOILOFF = DATA / "lox_boiloff"
+COPV = DATA / "copv_fill"
+VENTURI = DATA / "venturi_water_flow" / "02-09-26"
+BATTERY = DATA / "battery_depletion" / "2026-04-23_10-12-25_ECU_RX.csv"
 
 
 def needs(*paths):
@@ -76,7 +78,7 @@ def test_hotfire_matches_notebook(tmp_out):
                                                     "ipa_venturi_throat": "", "assumed_of": 1.0})
 
     # Burns found the same way as the notebook's split_tests
-    original = original_functions(ROOT / "Hotfire Analysis" / "Hotfire Analysis.ipynb")
+    original = original_functions(LEGACY / "Hotfire Analysis.ipynb")
     thrust = data.column(values["thrust"])
     zeros = np.zeros_like(thrust)
     theirs = original["split_tests"](data.t, thrust, zeros, zeros, zeros, zeros, zeros)
@@ -119,7 +121,7 @@ def test_lox_boiloff_matches_notebook(tmp_out):
 @needs(COPV)
 def test_copv_fill_matches_notebook():
     data, values, result = run("COPV fill", next(COPV.glob("*_DAQ_*.csv")))
-    original = original_functions(COPV / "COPV Fill Correlation.ipynb")
+    original = original_functions(LEGACY / "COPV Fill Correlation.ipynb")
     p = data.column(values["p_copv"])
     theirs = original["split_tests"](data.t, p)
     ours = split_copv_tests(p)
@@ -137,7 +139,7 @@ def test_venturi_matches_notebook(tmp_out, folder, flows, throat):
     data, values, result = run("Venturi water flow", combined, {"flows": flows_text(flows), "d_throat_in": throat})
 
     # The notebook zeroed the pressures on the first 10000 samples, then split and computed Cd and Re
-    original = original_functions(ROOT / "Venturi Water Flow Analysis" / "Venturi_Water_Flow_Analysis.py")
+    original = original_functions(LEGACY / "Venturi_Water_Flow_Analysis.py")
     p = [data.column(values[k]) - np.mean(data.column(values[k])[:10000]) for k in ("inlet", "throat", "outlet")]
     theirs = original["split_tests"](data.t, *p)
     ours = split_venturi_tests(data.t, *p)
@@ -154,7 +156,7 @@ def test_venturi_matches_notebook(tmp_out, folder, flows, throat):
 def test_battery_matches_script():
     import importlib.util
 
-    spec = importlib.util.spec_from_file_location("battery_script", ROOT / "Battery Depletion Analysis" / "Battery_Depletion.py")
+    spec = importlib.util.spec_from_file_location("battery_script", LEGACY / "Battery_Depletion.py")
     script = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(script)  # only defines functions, main() is behind __name__ == "__main__"
     records = script.parse_battery_voltage(BATTERY)
