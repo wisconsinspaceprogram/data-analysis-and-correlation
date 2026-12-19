@@ -1,6 +1,6 @@
 """Fits the system model's cold flow calibration (core/coldflow_model.Calibration) to cold flow logs.
 
-    python tools/fit_cold_flow.py data/cold_flow/10-24-26
+    python tools/fit_cold_flow.py data/cold_flow/10-24-26 --water-tests 7-11
     python tools/fit_cold_flow.py data/cold_flow/10-24-26 --droop-tests Test08 Test09 Test10 Test11
     python tools/fit_cold_flow.py data/cold_flow/10-24-26 --steady-only
 
@@ -15,6 +15,7 @@ Prints the numbers for CALIBRATED in core/analyses/cold_flow.py, and each test's
 """
 
 import argparse
+import re
 import sys
 from multiprocessing import Pool
 from pathlib import Path
@@ -26,7 +27,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from core import coldflow_model as cm  # noqa: E402
 from core import dataset  # noqa: E402
 from core.analyses.base import parse_values  # noqa: E402
-from core.analyses.cold_flow import CALIBRATED, ColdFlow  # noqa: E402
+from core.analyses.cold_flow import CALIBRATED, ColdFlow, parse_test_numbers  # noqa: E402
 
 ANALYSIS = ColdFlow()
 
@@ -121,8 +122,13 @@ def main():
     ap.add_argument("folder", type=Path)
     ap.add_argument("--droop-tests", nargs="*", help="test name prefixes for the press-side fit (default: all with a flow)")
     ap.add_argument("--steady-only", action="store_true")
+    ap.add_argument("--water-tests", default="", help="tests that flowed water, like 7-11 (leak checks and N2 flows "
+                                                       "look like flows too). Default: every file")
     a = ap.parse_args()
     files = sorted(a.folder.glob("*_DAQ_T7_Pro.csv")) or sorted(a.folder.glob("*.csv"))
+    wanted = parse_test_numbers(a.water_tests)
+    if wanted is not None:
+        files = [f for f in files if (n := re.match(r"\D*(\d+)", f.name)) and int(n[1]) in wanted]
     steady = steady_fit(files)
     print("\nSteady:", steady)
     if a.steady_only:

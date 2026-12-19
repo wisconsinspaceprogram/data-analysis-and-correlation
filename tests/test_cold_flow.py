@@ -75,6 +75,23 @@ def test_cold_flow_measures_each_flow():
     assert any("Valve timeline found" in n for n in result.notes)
 
 
+def test_press_valves_shut_when_no_tank_climbs_back():
+    """A flow with the press valves shut: the tanks stay down after the mains shut, until the press opens at 45 s"""
+    analysis = BY_NAME["Cold flow"]
+    data, _ = cold_flow_data()
+    t = data.t - 30
+    for col in ("LOX Tank Top [psi]", "IPA Venturi Inlet [psi]"):
+        i = data.labels.index(col)
+        down = (t >= 34) & (t < 45)       # the made-up data already sags 30-34 s
+        data.values[down, i] -= 40.0        # held at the sagged pressure
+        rise = (t >= 45) & (t < 50)
+        data.values[rise, i] -= 40.0 * (1 - (t[rise] - 45) / 5)
+    values = values_for(analysis, data, run_model=False)
+    events = analysis.measure(data, values)["events"]
+    press = [(round(e[0], 1), e[1]) for e in events if e[2] == "LOX press"]
+    assert press[1] == (29.9, "close") and press[2][1] == "open" and 44.0 < press[2][0] < 46.0
+
+
 def test_a_file_with_several_tests_is_split_on_test_time():
     """A folder of per-test exports, combined: the Test Time starts again at each test"""
     from dataclasses import replace

@@ -3,8 +3,9 @@ of each flow, and the system model's prediction of the same test (core/coldflow_
 
 The valve timeline for the model comes from the data:
   press open    a tank (LOX tank top, IPA venturi inlet) rising through `press_psi` with its main valve shut
-  main open     the manifold pressure above `manifold_psi`, opening and closing halfway between samples
-  press closed  a flow longer than `blowdown_s` is taken as a blowdown with the press valves shut
+  main open     the manifold pressure above `manifold_psi`, widened to where the venturi dP is above `dp_psi`
+  press closed  both press valves, before a blowdown (a flow longer than `blowdown_s`) or a flow after which no
+                tank climbs back; open again where a tank rises for good
   vent          the run stops where a tank falls back through `press_psi` with its main valve shut
 It can be typed in instead (events separated by ';': '<time> open|close LOX|IPA press|main').
 
@@ -63,6 +64,20 @@ def _test_names(path):
     return names
 
 
+def parse_test_numbers(text):
+    """{test numbers} from '7-11' or 'Test07, Test09, 10'. Empty: None (every test)."""
+    if not str(text).strip():
+        return None
+    out = set()
+    for part in str(text).replace(";", ",").split(","):
+        m = re.fullmatch(r"\s*\D*?(\d+)\s*(?:-\s*\D*?(\d+))?\s*", part)
+        if not m:
+            raise AnalysisError(f"can't read '{part.strip()}' in the water tests: write numbers or names like 7-11 or Test07, Test08")
+        a = int(m[1])
+        out.update(range(a, int(m[2] or a) + 1))
+    return out
+
+
 def venturi_flow(dp_psi, throat_in, inlet_in, cd, rho):
     area = np.pi / 4 * (throat_in * M_PER_IN) ** 2
     beta4 = (throat_in / inlet_in) ** 4
@@ -85,15 +100,60 @@ def runs(mask):
     return list(zip(edges[::2], edges[1::2]))
 
 
+def _reopen(t, x, busy, after, before, reopen_psi, window=10.0):
+    """When a press valve opened again, from one tank's pressure x between after and before: the first rise of
+    more than reopen_psi (or 5 % of the pressure) in `window` s, which the ullage gas warming back up after a flow
+    with the press shut (a few psi, levelling off) doesn't give. None if it doesn't rise. busy: that leg's flows."""
+    ts = np.arange(after, before - window, 0.25)
+    if not len(ts):
+        return None
+    ok = np.ones(len(ts), bool)
+    for a, b in busy:   # windows that touch one of its flows (the venturi inlet jumps when the main shuts)
+        ok &= (ts + window < a - 0.5) | (ts > b + 1.5)
+    p0, p1 = np.interp(ts, t, x), np.interp(ts + window, t, x)
+    rising = ok & (p1 - p0 > np.maximum(reopen_psi, 0.05 * np.abs(p0)))
+    if not rising.any():
+        return None
+    t0 = float(ts[np.argmax(rising)])
+    tt = np.arange(t0, t0 + window, 0.25)
+    slope = np.interp(tt + 1.0, t, x) - np.interp(tt, t, x)     # psi per s, over the next second
+    return float(tt[np.argmax(slope >= 0.5 * slope.max())])
+
+
 def detect_timeline(t, tank, manifold, press_psi=10.0, manifold_psi=5.0, blowdown_s=6.0, min_samples=2, min_flow_s=0.3,
-                    after_last_flow=20.0, no_flow_span=60.0):
+                    after_last_flow=20.0, no_flow_span=60.0, dp=None, dp_psi=3.0, max_extend=3.0, recovery_ratio=0.09,
+                    reopen_psi=8.0):
     """(events, flows, t_start, t_end) from zeroed pressures by leg. events: [(t, action, valve)] in test time,
     flows: [(leg, t_open, t_close)]. The run starts at the pressurization the first flow belongs to and ends at the
-    first vent, or `after_last_flow` s after the last flow."""
+    first vent, or `after_last_flow` s after the last flow.
+
+    A flow is the manifold above manifold_psi, widened (up to max_extend s each way) to where the venturi dP is above
+    dp_psi: at low tank pressures the manifold hardly rises, but the venturi still sees the water.
+
+    The LOX and IPA press valves are taken to move together (as on the stand). They are open from the first
+    pressurization. A flow group shuts them (just before it) if it is a blowdown (longer than blowdown_s) or if no
+    tank it drew from recovers after its main shuts: with the press open a tank climbs back by more than
+    recovery_ratio of its drop within 5 s. They open again where a tank rises for good (see _reopen)."""
     n = len(t)
     half = lambda i: float(0.5 * (t[max(i - 1, 0)] + t[min(i, n - 1)]))
-    flows = sorted(((leg, half(a), half(b)) for leg in LEGS for a, b in runs(manifold[leg] > manifold_psi)
-                    if b - a >= min_samples and half(b) - half(a) >= min_flow_s), key=lambda f: f[1])
+    flows = []
+    for leg in LEGS:
+        wide = runs(dp[leg] > dp_psi) if dp is not None else []
+        spans = []
+        for a, b in runs(manifold[leg] > manifold_psi):
+            if b - a < min_samples:
+                continue
+            lo, hi = a, b
+            for c, d in wide:
+                if c < b and d > a:
+                    lo = min(lo, max(c, int(np.searchsorted(t, t[a] - max_extend))))
+                    hi = max(hi, min(d, int(np.searchsorted(t, t[min(b, n - 1)] + max_extend))))
+            if spans and lo <= spans[-1][1]:
+                spans[-1] = (spans[-1][0], max(spans[-1][1], hi))
+            else:
+                spans.append((lo, hi))
+        flows += [(leg, half(a), half(b)) for a, b in spans if half(b) - half(a) >= min_flow_s]
+    flows.sort(key=lambda f: f[1])
     shut = {leg: np.ones(n, bool) for leg in LEGS}      # main valve shut (and settled for a second)
     for leg, t0, t1 in flows:
         shut[leg] &= ~((t >= t0 - 0.2) & (t <= t1 + 1.0))
@@ -124,17 +184,37 @@ def detect_timeline(t, tank, manifold, press_psi=10.0, manifold_psi=5.0, blowdow
         elif tank[leg][i0] > press_psi:        # pressurized before the run starts
             events.append((t_start, "open", f"{leg} press"))
     flows = [f for f in flows if f[1] < t_end]
-    # flows that overlap (within a second) are one group; a group with a blowdown in it had the press shut first
-    group_start, group_end, blowdown = None, -np.inf, False
-    for i, (leg, t0, t1) in enumerate(flows + [(None, np.inf, np.inf)]):
-        if t0 > group_end + 1.0:
-            if blowdown:
-                events += [(group_start - 1e-3, "close", "LOX press"), (group_start - 1e-3, "close", "IPA press")]
-            group_start, group_end, blowdown = t0, t1, False
-        group_end = max(group_end, t1)
-        blowdown |= t1 - t0 > blowdown_s
-        if leg:
-            events += [(t0, "open", f"{leg} main"), (min(t1, t_end), "close", f"{leg} main")]
+    groups = []      # flows that overlap (within a second)
+    for f in flows:
+        if groups and f[1] <= max(g[2] for g in groups[-1]) + 1.0:
+            groups[-1].append(f)
+        else:
+            groups.append([f])
+    at = lambda x, s: float(np.interp(s, t, x))
+    busy = {leg: [(a, b) for l, a, b in flows if l == leg] for leg in LEGS}
+    press_open = True
+    for i, group in enumerate(groups):
+        g0, g1 = min(f[1] for f in group), max(f[2] for f in group)
+        following = groups[i + 1][0][1] if i + 1 < len(groups) else t_end
+        if press_open:
+            closed = any(b - a > blowdown_s for _, a, b in group)
+            if not closed:
+                ratios = []
+                for leg, a, b in group:
+                    drop = at(tank[leg], a - 1.0) - at(tank[leg], b - 0.1)
+                    end = min(b + 5.0, following - 0.2)
+                    if drop > 5.0 and end > b + 1.5:
+                        ratios.append((at(tank[leg], end) - at(tank[leg], b + 0.6)) / drop)
+                closed = bool(ratios) and max(ratios) < recovery_ratio
+            if closed:
+                events += [(g0 - 1e-3, "close", "LOX press"), (g0 - 1e-3, "close", "IPA press")]
+                press_open = False
+        events += [e for leg, a, b in group for e in ((a, "open", f"{leg} main"), (min(b, t_end), "close", f"{leg} main"))]
+        if not press_open:
+            found = [r for leg in LEGS if (r := _reopen(t, tank[leg], busy[leg], g1 + 1.5, following, reopen_psi)) is not None]
+            if found:
+                events += [(min(found), "open", "LOX press"), (min(found), "open", "IPA press")]
+                press_open = True
     events.sort(key=lambda e: e[0])
     return events, flows, t_start, t_end
 
@@ -194,8 +274,13 @@ class ColdFlow(Analysis):
             Param("ipa_throat_in", "IPA venturi throat [in]", 5 / 16, group="Flow"),
             Param("venturi_inlet_in", "Venturi inlet [in]", 0.5, group="Flow"),
             Param("feed_tube_in", "Feed tube ID [in]", 0.442, group="Flow", help="The velocity the K values are on"),
+            Param("water_tests", "Tests that flowed water (empty = every test with a flow)", "", "text", per_file=True,
+                  group="Timeline", help="For a file with several tests, like '7-11' or 'Test07, Test09'. Leak checks and "
+                                         "nitrogen flows look like flows too, and the model would run them as water."),
             Param("press_psi", "Pressurized above [psi]", 10.0, group="Timeline"),
             Param("manifold_psi", "Flowing above, manifold [psi]", 5.0, group="Timeline"),
+            Param("dp_psi", "Flowing above, venturi dP [psi]", 3.0, group="Timeline",
+                  help="Widens each flow found from the manifold to where the venturi still sees water"),
             Param("blowdown_s", "Flows longer than this are blowdowns, press shut [s]", 6.0, group="Timeline"),
             Param("timeline", "Valve timeline (empty = from the data)", "", "text", per_file=True, group="Timeline",
                   help="Events separated by ';': '<test time> open|close LOX|IPA press|main'. The detected one is in the notes. "
@@ -217,12 +302,13 @@ class ColdFlow(Analysis):
         ]
 
     def find_tests(self, dataset, values):
+        whole = [Test(dataset.path.name, {"rows": (0, len(dataset.time))})]
         if not values["test_time"]:
-            return [Test(dataset.path.name, {"rows": (0, len(dataset.time))})]
+            return whole
         tt = dataset.column(values["test_time"])
         segments = test_segments(tt)
         if len(segments) <= 1:
-            return [Test(dataset.path.name, {"rows": (0, len(dataset.time))})]
+            return whole
         names = _test_names(dataset.path) if dataset.has_clock else {}
         tests = []
         for n, (a, b) in enumerate(segments):
@@ -233,8 +319,23 @@ class ColdFlow(Analysis):
                 if near:
                     label = names[min(near, key=lambda w: abs(w - zero))]
                 label += f": {datetime.fromtimestamp(zero):%H:%M:%S}"
-            tests.append(Test(f"{label}, Test Time {tt[a]:.0f} to {tt[b - 1]:.0f} s", {"rows": (a, b), "name": label.split(":")[0]}))
-        return tests
+            name = label.split(":")[0]
+            digits = re.findall(r"\d+", name)
+            tests.append(Test(f"{label}, Test Time {tt[a]:.0f} to {tt[b - 1]:.0f} s",
+                              {"rows": (a, b), "name": name, "number": int(digits[-1]) if digits else n + 1}))
+        wanted = parse_test_numbers(values["water_tests"])
+        if wanted is not None:
+            picked = [t for t in tests if t.info["number"] in wanted]
+            if not picked:
+                raise AnalysisError(f"none of the tests in this file is in '{values['water_tests']}'")
+            return picked
+        with_flows = [t for t in tests if self.measure(self._part(dataset, t), values)["flows"]]
+        return with_flows or tests
+
+    @staticmethod
+    def _part(dataset, test):
+        a, b = test.info["rows"]
+        return replace(dataset, time=dataset.time[a:b], values=dataset.values[a:b])
 
     # ------------------------------------------------------------------ measurement
     def measure(self, dataset, values):
@@ -266,7 +367,14 @@ class ColdFlow(Analysis):
             flow[leg] = venturi_flow(dp[leg], values[f"{p}_throat_in"], values["venturi_inlet_in"], values[f"{p}_cd"], rho)
             flow[leg] = np.where(dp[leg] > 0.5, flow[leg], 0.0)
         tank = {"LOX": g["lox_tank"], "IPA": g["ipa_tank"] if "ipa_tank" in g else g["ipa_inlet"]}
-        events, flows, t_start, t_end = detect_timeline(t, tank, man, values["press_psi"], values["manifold_psi"], values["blowdown_s"])
+        events, flows, t_start, t_end = detect_timeline(t, tank, man, values["press_psi"], values["manifold_psi"], values["blowdown_s"],
+                                                        dp=dp, dp_psi=values["dp_psi"])
+        for leg in LEGS:     # the venturi dP noise reads as ~0.15 kg/s when nothing flows
+            on = np.zeros(len(t), bool)
+            for l, a, b in flows:
+                if l == leg:
+                    on |= (t >= a) & (t <= b)
+            flow[leg] = np.where(on, flow[leg], 0.0)
         return dict(t=t, g=g, offsets=offsets, flow=flow, dp=dp, tank=tank, man=man, events=events, flows=flows,
                     t_start=t_start, t_end=t_end, rho=rho)
 
@@ -335,10 +443,9 @@ class ColdFlow(Analysis):
         tests = self.tests_for(dataset, values)
         test = tests[min(test_index, len(tests) - 1)]
         stem = dataset.path.stem
-        if len(tests) > 1:
-            a, b = test.info["rows"]
+        if "name" in test.info:
             stem = f"{stem}_{test.info['name']}"
-            dataset = replace(dataset, time=dataset.time[a:b], values=dataset.values[a:b])
+            dataset = self._part(dataset, test)
         m = self.measure(dataset, values)
         t, g = m["t"], m["g"]
         notes = []
@@ -376,7 +483,7 @@ class ColdFlow(Analysis):
         elif values["run_model"]:
             notes.append("No valve events in the data, so the model wasn't run.")
 
-        summary = [("Test", test.label)] if len(tests) > 1 else []
+        summary = [("Test", test.label)] if "name" in test.info else []
         summary.append(("Flows found", str(len(rows))))
         zero_text = ", ".join(f"{k.replace('_', ' ')} {v:+.2f}" for k, v in m["offsets"].items())
         summary.append(("Zero offsets taken out [psi, lbs]", zero_text))

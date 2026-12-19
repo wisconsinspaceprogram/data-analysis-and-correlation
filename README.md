@@ -111,9 +111,11 @@ name to pick from.
   tank -> venturi inlet and venturi inlet -> manifold drops as K on the feed tube velocity (0.442 in).
   Without an IPA tank PT, the IPA venturi inlet just after the IPA main shuts stands in for the IPA tank.
   Jet force `sum(m sqrt(2 dP / rho))` is compared with the load cell.
-- **Valve timeline:** press valves open where a tank pressurizes, main valves open while the manifold is
-  above 5 psi, and a flow longer than 6 s (with anything overlapping it) is a blowdown with the press shut.
-  The detected timeline is in the notes and can be typed into the form instead.
+- **Valve timeline:** press valves open where a tank pressurizes. A main valve is open while its manifold is
+  above 5 psi, widened to where its venturi dP is still above 3 psi. The two press valves move together: they
+  shut before a blowdown (a flow longer than 6 s) or a flow after which no tank climbs back, and open again
+  where a tank rises for good. On 10-24-26 this gives the valve states the ECU log shows for all 13 water
+  flows. The detected timeline is in the notes and can be typed into the form instead.
 - **System model:** `core/coldflow_model.py` runs the model's own stand network (`model/stand.py`) with
   water in both legs and the chamber held at ambient, through that timeline, and draws its predicted tank,
   venturi inlet and manifold pressures, flows and jet force over the data (dotted: the model as it is;
@@ -125,16 +127,19 @@ name to pick from.
 - **Hotfire setpoint:** optional. Runs the model's stand hotfire (Flamingo-2, LOX/IPA, fresh bottle) with
   the same calibration and searches the regulator setpoint that gives the target mean chamber pressure.
 
-**10-24-26 results** (water, nozzle off, Tests 8-11; Tests 6 and 7 left out: the IPA tank ran dry in Test 6
-and Test 7's first flow is a 0.37 s blip):
+**Status (10-24-26): the model does not match these tests well enough to set the hotfire regulator from
+it.** Tests 7-11 flowed water; 1-6 were leak checks and N2 flows (put `7-11` in "Tests that flowed water").
+The steady liquid side calibrates (flows within a few % at the measured manifold pressures in the press-open
+flows), but the gas side doesn't:
 
-- The model as it is over-predicts the flows by 22-26 % and the manifold pressures by ~100 psi.
-- Fitted: injector Cd x 1.065 (LOX) and x 1.133 (IPA); extra K up/down of the venturi 2.21/4.10 (LOX) and
-  2.19/2.62 (IPA); regulator droop 68 psi per L/s of N2 out of the regulator (rms 2.7 psi on the tank
-  pressures), much stiffer than the chart droop. Calibrated flows are within ~2 % of the data.
-- Hotfire, 7 s burn, 500 psig mean Pc: setpoint **~800 psig** calibrated (Pc 529 -> 488 over the burn),
-  ~700 psig with the calibrated losses but the chart droop, 653 psig for the model as it is. At 650 psig the
-  calibrated model gives ~420 psig mean Pc.
+- The water fills weren't logged, and the flows with the press shut (Test07 events 1-2, the blowdowns of
+  Tests 09 and 11) depend almost only on the ullage. Gas reaching the venturis in the blowdowns gives water
+  amounts that don't agree with the tank pressure drops for the 45 L / 14 L tanks (open question: outlet
+  geometry and vortexing, or the tank volumes).
+- At the 92 psig lock-up of Test07 the real press system refills the tanks ~20x slower than the model's
+  regulator and 18.7 Cv press valves would.
+- The droop in `CALIBRATED` was fitted only to the first ~13 s of the first flow of Tests 08-11, with
+  each test's fills free, so it is not a validated regulator model.
 
 ### Exponential fit
 
