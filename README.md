@@ -82,8 +82,9 @@ chamber diameter and nozzle as Flamingo-2; its chamber is 0.25 in longer.
   input (default 0.97). This estimate is always computed and plotted next to the load cell, and the summary
   gives the **load cell factor** (chamber-pressure thrust / load cell). Set **Thrust used for impulse, Isp and
   exports** to `Chamber pressure x C_F` when the load cell can't be trusted. The C_F efficiency is then the
-  assumed value, not a measurement. On 3-29-26 the factor is 1.31: the load cell ran off a sagging ECU battery
-  (6.74 V at that burn) through no regulator, and its gain may also have been off.
+  assumed value, not a measurement. On 3-29-26 the factor is about 1.3 for both burns. The load cell's
+  Wheatstone bridge box runs on its own 6 D cells, unregulated and not logged, so a low pack or a gain error
+  would make it read low by a constant factor.
 - **CEA table:** `core/data/cea_lox_ipa.json` holds shifting-equilibrium values for expansion ratio 5 and
   contraction ratio 7.09. It was made by `tools/make_cea_table.py`, which needs rocketcea, so Python 3.12.
   Interpolated values are within 0.1 % of CEA. Remake it if an engine's nozzle changes.
