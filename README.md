@@ -141,11 +141,14 @@ flowed water"). The 13 water flows were split into events (7.1 to 11.2) and the 
   venturi in both blowdowns (9.2, 11.2).
 - Fills: the tanks were refilled after Test09 (both ran dry in 9.2), and IPA topped up ~2 kg between 08 and 09.
 - Calibrated model: manifold pressures within 0-9 psi in Tests 8-11 (uncalibrated: 40-106 psi high).
-- Hotfire, 500 psig mean Pc over 7 s: regulator 812 psig calibrated (653 uncalibrated). With a droop that
-  follows N2 mass flow instead it is 917 psig, above the 900 psig relief: measure the regulator outlet, or do a
-  press-only flow at hotfire pressure, before relying on it.
-- Open: the IPA manifold PT reads 5-8 psi below the calibrated model at the 1-12 psig of Test07 (offset, or Cd
-  rising at low flow); the lock-up creep in Test08 (274 -> 291 psig with no flow) isn't modeled.
+- Hotfire, 500 psig mean Pc over 7 s: regulator 812 psig calibrated (653 uncalibrated). The droop follows N2
+  volume flow. Predicted burn means: regulator inlet ~1900 psig, outlet ~681 psig, tanks 681/676 psig
+  (LOX/IPA); the hotfire's regulator inlet and outlet PTs check the droop directly.
+- Test07 IPA fill: event 7.1 (press valves shut) puts it at 13.3-13.8 kg (95-99 %). No fill matches both IPA
+  PTs: the venturi inlet matches at 13.26 kg, the manifold only at 13.83 kg, where the model flows 0.17 kg/s
+  against 0.50 kg/s on the venturi. The IPA manifold PT likely reads a few psi low near zero.
+- Open: the lock-up creep in Test08 (274 -> 291 psig with no flow) isn't modeled; the droop seems to grow as
+  the bottle empties (LOX tank ~22 psi high in Tests 10-11).
 
 ### Exponential fit
 
