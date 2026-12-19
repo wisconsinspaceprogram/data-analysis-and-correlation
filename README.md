@@ -37,14 +37,17 @@ This is the V4.5 viewer with a few additions:
   - any plain CSV with a header row and numeric rows (for example the exports from the
     Analysis tab). Plain files have no clock, so they are shown in seconds.
 - **Combine logs...** joins rolled-over DAQ logs into one file. The logs must come from the same
-  DAQ and have identical sensor tables and column rows, and their times can't overlap. The
-  combined file keeps the V4.5 header and adds `DAQ:`, `Combined From:` and `Gaps Closed:`
+  DAQ and have identical sensor tables and column rows. Their times can only overlap if they're
+  from the same logging session (the same `Start Time`), like the stand app's per-test exports,
+  which keep 30 s before each test: the shared rows are the same samples and are written once,
+  from the later file (they're the next test's lead-in). The combined file keeps the V4.5 header and adds `DAQ:`, `Combined From:` and `Gaps Closed:`
   lines, so it opens like any other log.
 
 ## Analysis tab
 
 Pick an analysis, choose a file or folder (a folder's DAQ logs are combined first), set the
-inputs and press **Run**. Every hardcoded value from the old scripts is now an input that
+inputs and press **Run**. A folder with logs from several DAQs gives one combined file per DAQ;
+the one with every channel the analysis needs is used (for cold flow, the T7 Pro logs). Every hardcoded value from the old scripts is now an input that
 defaults to its old value. Inputs are remembered for each analysis. Inputs that only make sense
 for one dataset, such as plot titles and venturi catch weights, are remembered for each file.
 
@@ -96,8 +99,10 @@ chamber diameter and nozzle as Flamingo-2; its chamber is 0.25 in longer.
 
 ### Cold flow and the system model
 
-Open a `*_DAQ_T7_Pro.csv` cold flow log (the stand logs from Oct 2026 on have a `Test Time (s)`
-column, which is used as the time axis).
+Open a `*_DAQ_T7_Pro.csv` cold flow log, or the folder of a day's per-test exports (the stand
+logs from Oct 2026 on have a `Test Time (s)` column, which is used as the time axis). In a
+combined file the Test Time starts again at each test, so the tests are listed by their file
+name to pick from.
 
 - **Zeroing:** each PT's zero is the median of its lowest readings (vented, or before pressurizing).
   Each venturi's dP zero is taken while its line is pressurized with no flow.

@@ -65,11 +65,30 @@ def test_changed_sensor_table_is_not_combined(tmp_path):
         combine.combine_logs([a, b])
 
 
-def test_overlapping_files_are_not_combined(tmp_path):
+def test_overlapping_files_of_different_sessions_are_not_combined(tmp_path):
     a = write_daq_log(tmp_path / "a_DAQ.csv", START, np.arange(10.0), COLUMNS, np.zeros((10, 2)))
-    b = write_daq_log(tmp_path / "b_DAQ.csv", START, np.arange(5.0, 15.0), COLUMNS, np.zeros((10, 2)))
+    b = write_daq_log(tmp_path / "b_DAQ.csv", START + 3, np.arange(5.0, 15.0), COLUMNS, np.zeros((10, 2)))
     with pytest.raises(combine.CombineError, match="overlap"):
         combine.combine_logs([a, b])
+
+
+def test_overlapping_exports_of_one_session_are_written_once(tmp_path):
+    """Per-test exports keep time before the test, which reaches back into the previous export. The overlap is
+    the next test's lead-in, so it comes from the next file."""
+    t = np.arange(0.0, 30.0, 0.5)
+    pieces = [(0.0, 12.0), (8.0, 20.0), (9.0, 11.0), (18.0, 30.0)]  # the third lies inside the second
+    paths = []
+    for n, (t0, t1) in enumerate(pieces):
+        keep = (t >= t0) & (t < t1)
+        tag = np.full(keep.sum(), n + 1.0)  # which file a row came from, like a per-test "Test Time"
+        paths.append(write_daq_log(tmp_path / f"Test{n + 1:02d}_DAQ_T7.csv", START, t[keep], COLUMNS,
+                                   np.column_stack([t[keep], tag])))
+    for close_gaps in (False, True):
+        f = log_reader.open_file(combine.combine_logs(paths, tmp_path / f"out{close_gaps}.csv", close_gaps=close_gaps))
+        time, v = log_reader.read_table(f)
+        assert np.allclose(time - START, t)
+        assert np.allclose(v[:, 0], t)
+        assert np.array_equal(v[:, 1], np.select([t < 8, t < 18], [1.0, 2.0], 4.0))
 
 
 def test_combine_folder_leaves_out_earlier_combined_files(tmp_path):

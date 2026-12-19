@@ -253,7 +253,7 @@ def _on_load(sender=None, app_data=None, user_data=None):
     def work():
         global _dataset, _result, _tests
         _status("Loading...")
-        loaded = datasets.load(path, close_gaps=close_gaps, progress=_status)
+        loaded = datasets.load(path, close_gaps=close_gaps, progress=_status, pick=_pick_daq)
         _dataset, _result, _tests = loaded, None, []
         if Path(path).is_dir() and loaded.notes:
             dpg.set_value("an_input", str(loaded.path))  # use the combined file from now on
@@ -265,6 +265,23 @@ def _on_load(sender=None, app_data=None, user_data=None):
         _status(f"Loaded {loaded.path.name}", GREEN)
 
     _in_background(work)
+
+
+def _pick_daq(outputs):
+    """Of the combined files of a folder with several DAQs, the one with every channel the analysis needs, if
+    only one has them all"""
+    if _analysis is None:
+        return None
+    fits = []
+    for daq, path in outputs:
+        try:
+            params = _analysis.params(datasets.header_only(path))
+        except Exception:      # noqa: BLE001 - an analysis that can't look at headers alone just doesn't pick
+            return None
+        needed = [p for p in params if p.kind == "channel" and not p.optional]
+        if needed and all(p.default for p in needed):
+            fits.append((daq, path))
+    return fits[0] if len(fits) == 1 else None
 
 
 def _picked_input(path):

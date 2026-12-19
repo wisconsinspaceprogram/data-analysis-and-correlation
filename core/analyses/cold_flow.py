@@ -7,13 +7,19 @@ The valve timeline for the model comes from the data:
   press closed  a flow longer than `blowdown_s` is taken as a blowdown with the press valves shut
   vent          the run stops where a tank falls back through `press_psi` with its main valve shut
 It can be typed in instead (events separated by ';': '<time> open|close LOX|IPA press|main').
+
+A file can hold several tests (a folder of per-test exports, combined): the per-test "Test Time" starting again
+marks the next test, and the test is picked like the fills of the COPV fill analysis.
 """
 
 import re
+from dataclasses import replace
+from datetime import datetime
 
 import numpy as np
 
-from core.analyses.base import Analysis, AnalysisError, Export, Param, Plot, Result, Series, number
+from core import log_reader
+from core.analyses.base import Analysis, AnalysisError, Export, Param, Plot, Result, Series, Test, number
 from core.dataset import find_channel
 
 PSI = 6894.757293168
@@ -25,6 +31,36 @@ CALIBRATIONS = ["Calibrated (10-24-26 cold flows)", "Model as it is", "Both"]
 # From the 10-24-26 cold flows (tools/fit_cold_flow.py): the model's own elements, with these added
 CALIBRATED = dict(lox_injector_cd=1.065, ipa_injector_cd=1.133, lox_k_up=2.21, ipa_k_up=2.19, lox_k_down=4.1,
                   ipa_k_down=2.62, regulator_droop=68.0)
+
+
+def test_segments(test_time, min_rows=50):
+    """Row ranges [(a, b)) of the tests in a file: the per-test Test Time dropping by more than a second (starting
+    again) marks the next test"""
+    cuts = np.where(np.diff(test_time) < -1.0)[0] + 1
+    edges = [0, *cuts.tolist(), len(test_time)]
+    return [(a, b) for a, b in zip(edges, edges[1:]) if b - a >= min_rows]
+
+
+NAME_CLOCK = re.compile(r"(\d{4}-\d{2}-\d{2})_(\d{2})-(\d{2})-(\d{2})")
+
+
+def _test_names(path):
+    """{clock time (unix) in the name: name before it} of the files a combined log was made from. The stand app
+    names a test's export by the clock at its Test Time 0, like Test03_2026-10-24_17-02-54_DAQ_T7_Pro.csv."""
+    try:
+        sources = log_reader.open_file(path).combined_from or [path.name]
+    except OSError:
+        return {}
+    names = {}
+    for name in sources:
+        m = NAME_CLOCK.search(name)
+        if m:
+            try:
+                when = datetime.strptime(f"{m[1]} {m[2]}:{m[3]}:{m[4]}", "%Y-%m-%d %H:%M:%S").timestamp()
+            except ValueError:
+                continue
+            names[when] = name[:m.start()].rstrip("_- ") or name
+    return names
 
 
 def venturi_flow(dp_psi, throat_in, inlet_in, cd, rho):
@@ -124,6 +160,7 @@ def parse_timeline(text):
 
 class ColdFlow(Analysis):
     name = "Cold flow"
+    uses_tests = True
     description = (
         "Water flows through the feed system with the nozzle off. Measures each flow (venturi mass flows, injector CdA "
         "from the manifold pressures, tank-to-venturi and venturi-to-manifold losses as K on the feed tube, jet force) and "
@@ -161,7 +198,8 @@ class ColdFlow(Analysis):
             Param("manifold_psi", "Flowing above, manifold [psi]", 5.0, group="Timeline"),
             Param("blowdown_s", "Flows longer than this are blowdowns, press shut [s]", 6.0, group="Timeline"),
             Param("timeline", "Valve timeline (empty = from the data)", "", "text", per_file=True, group="Timeline",
-                  help="Events separated by ';': '<test time> open|close LOX|IPA press|main'. The detected one is in the notes."),
+                  help="Events separated by ';': '<test time> open|close LOX|IPA press|main'. The detected one is in the notes. "
+                       "On a file with several tests it's used for the test that is run."),
             Param("run_model", "Run the system model", True, "bool", group="System model"),
             Param("calibration", "Model", CALIBRATIONS[0], "choice", choices=CALIBRATIONS, group="System model"),
             Param("bottle_psig", "N2 bottle at the start [psig]", 2000.0, per_file=True, group="System model",
@@ -177,6 +215,26 @@ class ColdFlow(Analysis):
             Param("target_pc", "Target mean chamber pressure [psig]", 500.0, group="Hotfire setpoint"),
             Param("burn_time", "Burn time [s]", 7.0, group="Hotfire setpoint"),
         ]
+
+    def find_tests(self, dataset, values):
+        if not values["test_time"]:
+            return [Test(dataset.path.name, {"rows": (0, len(dataset.time))})]
+        tt = dataset.column(values["test_time"])
+        segments = test_segments(tt)
+        if len(segments) <= 1:
+            return [Test(dataset.path.name, {"rows": (0, len(dataset.time))})]
+        names = _test_names(dataset.path) if dataset.has_clock else {}
+        tests = []
+        for n, (a, b) in enumerate(segments):
+            label = f"Test {n + 1}"
+            if dataset.has_clock:
+                zero = float(dataset.time[a] - tt[a])  # clock at Test Time 0
+                near = [w for w in names if abs(w - zero) < 2.5]
+                if near:
+                    label = names[min(near, key=lambda w: abs(w - zero))]
+                label += f": {datetime.fromtimestamp(zero):%H:%M:%S}"
+            tests.append(Test(f"{label}, Test Time {tt[a]:.0f} to {tt[b - 1]:.0f} s", {"rows": (a, b), "name": label.split(":")[0]}))
+        return tests
 
     # ------------------------------------------------------------------ measurement
     def measure(self, dataset, values):
@@ -274,6 +332,13 @@ class ColdFlow(Analysis):
 
     # ------------------------------------------------------------------ run
     def run(self, dataset, values, test_index=0):
+        tests = self.tests_for(dataset, values)
+        test = tests[min(test_index, len(tests) - 1)]
+        stem = dataset.path.stem
+        if len(tests) > 1:
+            a, b = test.info["rows"]
+            stem = f"{stem}_{test.info['name']}"
+            dataset = replace(dataset, time=dataset.time[a:b], values=dataset.values[a:b])
         m = self.measure(dataset, values)
         t, g = m["t"], m["g"]
         notes = []
@@ -311,7 +376,8 @@ class ColdFlow(Analysis):
         elif values["run_model"]:
             notes.append("No valve events in the data, so the model wasn't run.")
 
-        summary = [("Flows found", str(len(rows)))]
+        summary = [("Test", test.label)] if len(tests) > 1 else []
+        summary.append(("Flows found", str(len(rows))))
         zero_text = ", ".join(f"{k.replace('_', ' ')} {v:+.2f}" for k, v in m["offsets"].items())
         summary.append(("Zero offsets taken out [psi, lbs]", zero_text))
         table = [["Flow", "Open [s]", "Shut [s]", "Flow [kg/s]", "Manifold [psig]", "Injector CdA [mm^2]",
@@ -343,7 +409,7 @@ class ColdFlow(Analysis):
         plots = self.make_plots(m, rows, predictions, values)
         if values["find_setpoint"]:
             self.hotfire_setpoints(values, summary, plots, notes)
-        exports = [Export("Export data and model CSV", f"{dataset.path.stem}_cold_flow.csv", ".csv",
+        exports = [Export("Export data and model CSV", f"{stem}_cold_flow.csv", ".csv",
                           lambda path: write_csv(path, m, predictions))]
         return Result(summary=summary, plots=plots, notes=notes, exports=exports, table=table)
 

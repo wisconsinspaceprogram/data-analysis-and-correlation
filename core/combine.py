@@ -12,6 +12,12 @@ combine_csvs did: a file that doesn't carry on within a second of the previous o
 after it. The clock time after a closed gap is then wrong, which the header says ("Gaps Closed: yes").
 
 Only files with exactly the same sensor table and column row are combined.
+
+Files of one logging session (the same Start Time) may overlap: the stand app's per-test exports keep ~30 s
+before each test, which can reach back into the previous test's file. Those rows are the same samples, so they
+are written once: a file gives its rows up to where the next file starts (the overlap is the next test's lead-in,
+and only the next file's own columns, like a "Test Time", fit it), and a file that lies inside another one adds
+nothing. Files of different sessions that overlap are refused.
 """
 
 import os
@@ -82,10 +88,14 @@ def check_combinable(files):
             )
         if table != first_table:
             raise CombineError(f"the sensor table at the top of {f.path.name} is not the same as {first.path.name}'s (channel numbers or sensor types changed)")
-    ordered = sorted(files, key=lambda f: f.start)
-    for a, b in zip(ordered, ordered[1:]):
-        if b.start < a.end:
-            raise CombineError(f"{a.path.name} and {b.path.name} overlap in time, is one of them a copy?")
+    ordered = sorted(files, key=lambda f: (f.start, -f.end))
+    latest = None  # the file that reaches furthest so far
+    for f in ordered:
+        if latest is not None and f.start < latest.end and f.unix_start != latest.unix_start:
+            raise CombineError(f"{latest.path.name} and {f.path.name} overlap in time but are from different logging "
+                               f"sessions (different Start Times), is one of them a copy?")
+        if latest is None or f.end > latest.end:
+            latest = f
     return ordered
 
 
@@ -118,19 +128,28 @@ def combine_logs(paths, output=None, close_gaps=False, cancelled=lambda: False):
     temporary = output.with_name(output.name + ".partial")
     shift = 0.0  # added by closing gaps, in seconds
     last_time = None  # time (s from start0) the next file should start at, when closing gaps
+    pieces, reach = [], None  # (file, clock time its rows stop at or None); files inside another are left out
+    for f in files:
+        if reach is not None and f.end <= reach:
+            continue
+        if pieces and f.start < pieces[-1][0].end:
+            pieces[-1] = (pieces[-1][0], f.start)
+        pieces.append((f, None))
+        reach = f.end
     try:
         with open(temporary, "wb") as out:
             out.write(header)
-            for f in files:
+            for f, stop in pieces:
+                until = None if stop is None else stop - f.unix_start
                 offset = f.unix_start - start0
                 if close_gaps and last_time is not None:
                     first_time = f.start - start0 + shift
                     if abs(first_time - last_time) > 1:
                         shift += last_time - first_time
                 offset += shift
-                _copy_rows(f, out, offset, cancelled)
+                _copy_rows(f, out, offset, cancelled, until)
                 step = _second_time(f) - f.start
-                last_time = f.end - start0 + shift + step
+                last_time = (f.end + step if stop is None else stop) - start0 + shift
         os.replace(temporary, output)
     except BaseException:
         try:
@@ -141,11 +160,12 @@ def combine_logs(paths, output=None, close_gaps=False, cancelled=lambda: False):
     return output
 
 
-def _copy_rows(f, out, offset, cancelled):
-    """The rows of f, with offset added to the time. Without an offset the bytes are copied as they are."""
+def _copy_rows(f, out, offset, cancelled, until=None):
+    """The rows of f, with offset added to the time, up to (not at) until, a time in the file's own seconds.
+    Without an offset or until the bytes are copied as they are."""
     with open(f.path, "rb") as file:
         file.seek(f.data_start)
-        rest = b""
+        rest, done = b"", False
         while True:
             if cancelled():
                 raise log_reader.Cancelled
@@ -156,7 +176,7 @@ def _copy_rows(f, out, offset, cancelled):
             end = data.rfind(b"\n") + 1
             rest = data[end:]
             whole = data[:end]
-            if offset == 0:
+            if offset == 0 and until is None:
                 out.write(whole)
                 continue
             lines = []
@@ -165,11 +185,17 @@ def _copy_rows(f, out, offset, cancelled):
                 if not comma:
                     continue
                 try:
-                    lines.append(repr(float(stamp) + offset).encode() + b"," + values)
+                    time = float(stamp)
                 except ValueError:
                     continue  # damaged row
+                if until is not None and time >= until - 1e-5:  # until comes from clock times (~1.8e9 s): rounding
+                    done = True
+                    break
+                lines.append(line if offset == 0 else repr(time + offset).encode() + b"," + values)
             if lines:
                 out.write(b"\n".join(lines) + b"\n")
+            if done:
+                break
 
 
 def daq_logs_in(folder):

@@ -75,6 +75,24 @@ def test_cold_flow_measures_each_flow():
     assert any("Valve timeline found" in n for n in result.notes)
 
 
+def test_a_file_with_several_tests_is_split_on_test_time():
+    """A folder of per-test exports, combined: the Test Time starts again at each test"""
+    from dataclasses import replace
+    analysis = BY_NAME["Cold flow"]
+    one, truth = cold_flow_data()
+    second = replace(one, time=one.time + (one.time[-1] - one.time[0]) + 0.1)
+    both = replace(one, time=np.concatenate([one.time, second.time]), values=np.vstack([one.values, second.values]))
+    values = values_for(analysis, both, run_model=False)
+    tests = analysis.tests_for(both, values)
+    assert [t.info["rows"] for t in tests] == [(0, len(one.time)), (len(one.time), 2 * len(one.time))]
+    for i in range(2):
+        result = analysis.run(both, values, i)
+        assert result.summary[0][0] == "Test"
+        flows = {row[0]: float(row[3]) for row in result.table[1:]}
+        assert flows == pytest.approx(truth["mdot"], rel=1e-3)
+    assert len(analysis.tests_for(one, values_for(analysis, one, run_model=False))) == 1
+
+
 def test_timeline_text_round_trip_and_blowdowns():
     events = [(0.0, "open", "IPA press"), (8.5, "open", "LOX press"), (59.0, "open", "LOX main"), (61.5, "close", "LOX main")]
     assert parse_timeline(format_timeline(events)) == events

@@ -65,8 +65,17 @@ class Dataset:
         return f"{self.path.name}: {len(self.time):,} rows, {len(self.columns)} channels, {span:,.1f} s{when}"
 
 
-def load(path, close_gaps=False, cancelled=lambda: False, progress=lambda text: None):
-    """A CSV file, or a folder of DAQ logs that are combined first (the combined file is saved in the folder)"""
+def header_only(path):
+    """A Dataset with the channels of a log but no rows, to see which channels it has"""
+    f = log_reader.open_file(Path(path))
+    return Dataset(Path(path), f.kind, np.zeros(0), list(f.columns), np.zeros((0, len(f.columns))), f.has_clock)
+
+
+def load(path, close_gaps=False, cancelled=lambda: False, progress=lambda text: None, pick=None):
+    """A CSV file, or a folder of DAQ logs that are combined first (the combined file is saved in the folder).
+
+    A folder with logs of several DAQs gives one combined file per DAQ. pick([(daq, path)]) can then choose the
+    one to use (or None); without a choice it's an error that names the files."""
     path = Path(path)
     notes = []
     if path.is_dir():
@@ -75,11 +84,15 @@ def load(path, close_gaps=False, cancelled=lambda: False, progress=lambda text: 
             outputs = combine.combine_folder(path, close_gaps=close_gaps, cancelled=cancelled)
         except combine.CombineError as e:
             raise DataError(str(e)) from None
-        if len(outputs) > 1:
+        chosen = outputs[0] if len(outputs) == 1 else (pick(outputs) if pick else None)
+        if chosen is None:
             names = ", ".join(f"{daq}: {p.name}" for daq, p in outputs)
             raise DataError(f"this folder has logs from more than one DAQ, so they were combined into one file per DAQ ({names}). Pick one of those files.")
-        daq, path = outputs[0]
+        daq, path = chosen
         notes.append(f"Combined the {daq} logs of the folder into {path.name}")
+        if len(outputs) > 1:
+            others = ", ".join(p.name for d, p in outputs if d != daq)
+            notes.append(f"Used the {daq} logs because they have this analysis's channels (also written: {others})")
     if not path.exists():
         raise DataError(f"{path} doesn't exist")
 
