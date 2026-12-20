@@ -44,7 +44,7 @@ def original_functions(path):
     else:
         source = path.read_text(encoding="utf-8")
     tree = ast.parse(source)
-    defs = [node for node in tree.body if isinstance(node, ast.FunctionDef)]
+    defs: list[ast.stmt] = [node for node in tree.body if isinstance(node, ast.FunctionDef)]
     namespace = {"np": np, "pd": pd, "rho": 998.2, "mu": 1.002e-3, "c_psiPa": 6894.75729}
     exec(compile(ast.Module(body=defs, type_ignores=[]), str(path), "exec"), namespace)
     return namespace
@@ -62,7 +62,9 @@ def run(name, path, overrides=None, test=0):
 
 def summary_number(result, key):
     text = dict(result.summary)[key]
-    return float(re.match(r"-?[\d,]*\.?\d+", text)[0].replace(",", ""))
+    match = re.match(r"-?[\d,]*\.?\d+", text)
+    assert match, f"no number in {text!r}"
+    return float(match[0].replace(",", ""))
 
 
 @pytest.fixture(scope="module")
@@ -142,7 +144,7 @@ def test_venturi_matches_notebook(tmp_out, folder, flows, throat):
     original = original_functions(LEGACY / "Venturi_Water_Flow_Analysis.py")
     p = [data.column(values[k]) - np.mean(data.column(values[k])[:10000]) for k in ("inlet", "throat", "outlet")]
     theirs = original["split_tests"](data.t, *p)
-    ours = split_venturi_tests(data.t, *p)
+    ours = split_venturi_tests(data.t, p[0], p[1], p[2])
     assert [(t["core_indices"][0], t["core_indices"][-1]) for t in theirs] == [t["core"] for t in ours]
     cds, res = original["compute_cd_Re_venturi"](theirs, p[0], p[1], flows, np.pi / 4 * (0.5 * 0.0254) ** 2, throat * 0.0254)
     for n, test in enumerate(ours[: len(flows)]):
@@ -157,6 +159,7 @@ def test_battery_matches_script():
     import importlib.util
 
     spec = importlib.util.spec_from_file_location("battery_script", LEGACY / "Battery_Depletion.py")
+    assert spec is not None and spec.loader is not None
     script = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(script)  # only defines functions, main() is behind __name__ == "__main__"
     records = script.parse_battery_voltage(BATTERY)

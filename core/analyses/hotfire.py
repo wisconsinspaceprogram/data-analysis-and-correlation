@@ -35,9 +35,9 @@ def split_hotfire_tests(time, load_cell, threshold=200.0, min_duration=0.5, max_
     n = len(lc)
     tests = []
     in_test = False
-    core_start = potential_start = None
+    core_start = potential_start = 0     # set when a burn starts
     count = 0
-    peak = None
+    peak = 0.0
     for i, value in enumerate(lc):
         if not in_test:
             if value >= threshold:
@@ -50,7 +50,7 @@ def split_hotfire_tests(time, load_cell, threshold=200.0, min_duration=0.5, max_
                     peak = value
             else:
                 count = 0
-                potential_start = None
+                potential_start = 0
         else:
             peak = max(peak, value)
             if value < threshold - hysteresis or i == n - 1:
@@ -66,7 +66,7 @@ def split_hotfire_tests(time, load_cell, threshold=200.0, min_duration=0.5, max_
                     })
                 in_test = False
                 count = 0
-                potential_start = None
+                potential_start = 0
                 peak = None
     return tests
 
@@ -215,6 +215,7 @@ class Hotfire(Analysis):
         has_ipa = bool(values.get("ipa_venturi_inlet") and values.get("ipa_venturi_throat"))
         if bool(values.get("ipa_venturi_inlet")) != bool(values.get("ipa_venturi_throat")):
             notes.append("Only one of the IPA venturi channels is picked, so the assumed O/F is used for the IPA flow.")
+        ipa_in = ipa_th = None
         if has_ipa:
             ipa_in, ipa_th = dataset.column(values["ipa_venturi_inlet"]), dataset.column(values["ipa_venturi_throat"])
 
@@ -229,7 +230,7 @@ class Hotfire(Analysis):
                 offsets["lc"] = float(np.nanmean(lc[zero]))
                 offsets["pc"] = float(np.nanmean(chamber[zero]))
                 offsets["lox_dp"] = float(np.nanmean(lox_in[zero] - lox_th[zero]))
-                if has_ipa:
+                if ipa_in is not None and ipa_th is not None:
                     offsets["ipa_dp"] = float(np.nanmean(ipa_in[zero] - ipa_th[zero]))
 
         lc_thrust = (lc - offsets["lc"]) * N_PER_LBF  # [N]
@@ -237,7 +238,7 @@ class Hotfire(Analysis):
         pc_abs = (pc_gauge + values["ambient_psia"]) * PA_PER_PSI  # [Pa]
         p_amb = values["ambient_psia"] * PA_PER_PSI
         mdot_lox, dp_lox = venturi_flow(lox_in, lox_th, offsets["lox_dp"], values["throat_in"], values["inlet_in"], values["cd"], values["rho_lox"])
-        if has_ipa:
+        if ipa_in is not None and ipa_th is not None:
             mdot_ipa, dp_ipa = venturi_flow(ipa_in, ipa_th, offsets["ipa_dp"], values["ipa_throat_in"], values["ipa_inlet_in"], values["ipa_cd"], values["rho_ipa"])
         else:
             if values["assumed_of"] <= 0:

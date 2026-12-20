@@ -2,6 +2,7 @@
 
 import json
 from pathlib import Path
+from typing import Any
 
 FILE = Path.home() / ".wisp_data_analysis" / "settings.json"
 _settings = None
@@ -17,7 +18,7 @@ def _load():
     return _settings
 
 
-def get(key, default=None):
+def get(key, default=None) -> Any:
     return _load().get(key, default)
 
 

@@ -140,6 +140,8 @@ def split_tests(time_data,
     tests = []
     in_test = False
     peak_pressure = None
+    drop_start_idx = core_start = 0  # set when a test starts
+    throat_min = min_pressure = 0.0
 
     time_data = np.asarray(time_data)
     p_inlet = np.asarray(p_inlet)

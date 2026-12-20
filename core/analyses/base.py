@@ -7,6 +7,7 @@ so the analyses can be run and tested without it.
 """
 
 from dataclasses import dataclass, field
+from typing import Any, Optional
 
 import numpy as np
 
@@ -19,11 +20,11 @@ class AnalysisError(Exception):
 class Param:
     key: str
     label: str
-    default: object = None
+    default: Any = None
     kind: str = "float"  # float, int, text, bool, choice, channel, channels, floats
     help: str = ""
-    choices: list = None  # for choice
-    units: object = None  # for channel / channels: the units that fit, None for any
+    choices: Optional[list] = None  # for choice
+    units: Any = None  # for channel / channels: the units that fit, None for any
     keywords: tuple = ()  # for channel / channels: keyword sets to pick the default channel with
     group: str = ""  # heading in the form
     optional: bool = False  # a channel that may be left empty
@@ -34,10 +35,10 @@ class Param:
 class Series:
     label: str
     x: np.ndarray
-    y: np.ndarray = None
+    y: Optional[np.ndarray] = None
     style: str = "line"  # line, dashed, dotted, scatter, shade (between y2 and y), vline (lines at the x values)
-    y2: np.ndarray = None
-    color: tuple = None  # (r, g, b) 0-255, None to use the next color
+    y2: Optional[np.ndarray] = None
+    color: Optional[tuple] = None  # (r, g, b) 0-255, None to use the next color
     right_axis: bool = False
 
 

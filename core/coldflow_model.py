@@ -23,6 +23,7 @@ import sys
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import numpy as np
 
@@ -73,9 +74,9 @@ def _import_model():
 
 
 def model_version():
+    import subprocess
     head = SYSTEM_MODEL / ".git"
     try:
-        import subprocess
         out = subprocess.run(["git", "-C", str(SYSTEM_MODEL), "log", "-1", "--format=%h %cs"],
                              capture_output=True, text=True, timeout=5)
         return out.stdout.strip() or "unknown"
@@ -222,7 +223,7 @@ class ColdFlow:
         self.setup = setup
         self.cfg, self.system = build(setup, m)
         self.net, self.gas = self.system.net, self.cfg.fluids.pressurant
-        self.bc = m.stand.BoundaryConditions({"copv": self.cfg.copv.pressure, "ambient": P_ATM},
+        self.bc: Any = m.stand.BoundaryConditions({"copv": self.cfg.copv.pressure, "ambient": P_ATM},
                                              self.cfg.copv.temperature, self.cfg.ops.accel) \
             if hasattr(m.stand, "BoundaryConditions") else None
         loads = {p: self.system.tank(p).load for p in LEGS}
@@ -234,10 +235,11 @@ class ColdFlow:
 
     # Blowdown supplies initial_state, _apply, rhs and _history; these use self.design, self.system, self.net,
     # self.gas, self.bc and solve_network
-    initial_state = None
-    _apply = None
-    rhs = None
-    _history = None
+    # (_bind_blowdown copies them in; None until then)
+    initial_state: Any = None
+    _apply: Any = None
+    rhs: Any = None
+    _history: Any = None
 
     def set_valves(self, state):
         """state: {"LOX press": bool, ...}"""
@@ -266,6 +268,7 @@ class ColdFlow:
         self.n_solves += 1
         starts = [None] if self.x is None else [self.x, None]
         tries = [(x0, tol) for tol in (1e-9, 1e-6) for x0 in starts]
+        sol = None
         for k, (x0, tol) in enumerate(tries):
             try:
                 p_hint, m_hint = self._guess(tanks) if x0 is None else (None, None)
@@ -275,6 +278,7 @@ class ColdFlow:
             except self.m.SolveError:
                 if k == len(tries) - 1:
                     raise
+        assert sol is not None
         self.x = sol.x
         return sol, tanks
 
@@ -289,7 +293,8 @@ class ColdFlow:
 
             def f(t, y, i=i, m_min=m_min):
                 return y[2 + 3 * i] - m_min
-            f.terminal, f.direction = True, -1
+            setattr(f, "terminal", True)
+            setattr(f, "direction", -1)
             depletion.append(f)
         ts, rows, notes, empty = [], [], [], set()
         queue = list(segments)

@@ -98,7 +98,7 @@ def split_tests(time_data,
     """
     tests = []
     in_test = False
-    core_start = None
+    core_start = 0  # set when a test starts
     load_cell_peak = None
     
     time_data = np.asarray(time_data)

@@ -14,6 +14,7 @@ import threading
 import time
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 import dearpygui.dearpygui as dpg
 import numpy as np
@@ -58,12 +59,12 @@ _redraw = False
 _closing = False
 
 _folder = Path(settings.get("data_folder", str(Path(__file__).parents[1])))
-_file = None  # the LogFile when one file is open on its own, None when showing a folder
+_file: Any = None  # the LogFile when one file is open on its own, None when showing a folder
 _clockless = False  # a plain CSV is open: its times are seconds, not clock times
 _files = []
 _choices = {}  # combo text -> ("load", ...) request
 
-_range = None  # (t0, t1) that is loaded
+_range: Any = None  # (t0, t1) that is loaded
 _base = {}  # channel -> (times, values) over the whole range
 _detail = {}  # same, only for the part on screen
 _valves = []
@@ -76,15 +77,15 @@ _plot_on = {}  # unit -> bool
 
 _zero = 0.0  # what time 0 is when not using clock time
 _zero_name = ""
-_sequence_start = None
+_sequence_start: Any = None
 _relative = False
 
 _x_axes = []
 _plot_tags = []
-_layout = None  # what the plots were built for
-_view = None
-_labels_drawn_for = None  # view and y limits
-_target = None  # (t0, t1) the axes are locked to until the plots have moved there
+_layout: Any = None  # what the plots were built for
+_view: Any = None
+_labels_drawn_for: Any = None  # view and y limits
+_target: Any = None  # (t0, t1) the axes are locked to until the plots have moved there
 _locked_at = 0.0
 _markers = [0.0, 0.0]
 
@@ -845,9 +846,9 @@ def build():
 
     with dpg.tab(label="Data", tag="data_tab"):
         with dpg.group(horizontal=True):
-            dpg.add_button(label="Log folder...", callback=lambda: dialogs.ask_folder(_on_folder, _folder))
+            dpg.add_button(label="Log folder...", callback=lambda: dialogs.ask_folder(_on_folder, str(_folder)))
             dpg.add_button(label="Open file...", callback=lambda: dialogs.ask_open(_on_file, default_path=settings.get("data_file_folder", str(_folder))))
-            dpg.add_button(label="Combine logs...", callback=lambda: dialogs.ask_folder(_on_combine, _folder))
+            dpg.add_button(label="Combine logs...", callback=lambda: dialogs.ask_folder(_on_combine, str(_folder)))
             dpg.add_text(str(_folder), tag="data_folder", color=(130, 130, 130))
         with dpg.group(horizontal=True):
             dpg.add_text("Show")

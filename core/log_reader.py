@@ -283,6 +283,7 @@ class LogFile:
     def clock_time(self, stamp: str):
         """ECU rows only have the time of day, the date comes from the file name"""
         h, m, s = stamp.split(":")
+        assert self.name_time is not None   # set when the file is opened
         day = self.name_time.replace(hour=0, minute=0, second=0, microsecond=0)
         t = day + timedelta(hours=int(h), minutes=int(m), seconds=float(s))
         if t < self.name_time - timedelta(hours=12):

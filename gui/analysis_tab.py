@@ -9,6 +9,7 @@ draws their Results.
 import threading
 import traceback
 from pathlib import Path
+from typing import Any
 
 import dearpygui.dearpygui as dpg
 import numpy as np
@@ -27,14 +28,14 @@ RED, YELLOW, GREEN, GREY = (255, 90, 90), (255, 200, 0), (120, 220, 120), (150, 
 PALETTE = [(70, 160, 255), (255, 110, 80), (110, 220, 110), (250, 210, 60), (200, 130, 255), (0, 210, 210), (255, 150, 200), (190, 190, 190)]
 
 _analysis = BY_NAME.get(settings.get("analysis", ""), ANALYSES[0])
-_dataset = None
+_dataset: Any = None  # core.dataset.Dataset once loaded
 _params = []
 _widgets = {}  # param key -> tag, or {label: checkbox tag} for channels
 _tests = []
-_result = None
+_result: Any = None  # core.analyses.base.Result
 _kept = {}  # compare_key -> [Series] kept from earlier runs
 _busy = False
-_memory = settings.get("analysis_values", {})  # analysis name -> {param key: last value}
+_memory: dict = settings.get("analysis_values", {})  # analysis name -> {param key: last value}
 
 
 # ---------------------------------------------------------------- helpers
@@ -199,7 +200,7 @@ def _build_form():
                 tag = f"an_param_{p.key}"
                 if p.kind == "channel":
                     items = ([NONE] if p.optional else []) + _channel_choices(p)
-                    dpg.add_combo(items, tag=tag, default_value=value or (NONE if p.optional else ""), width=-1)
+                    dpg.add_combo(items, tag=tag, default_value=str(value or (NONE if p.optional else "")), width=-1)
                 elif p.kind == "channels":
                     boxes = {}
                     with dpg.group():
@@ -210,7 +211,7 @@ def _build_form():
                 elif p.kind == "bool":
                     dpg.add_checkbox(tag=tag, default_value=bool(value))
                 elif p.kind == "choice":
-                    dpg.add_combo(p.choices, tag=tag, default_value=value, width=-1)
+                    dpg.add_combo(p.choices or [], tag=tag, default_value="" if value is None else str(value), width=-1)
                 else:
                     dpg.add_input_text(tag=tag, default_value=_format(value), width=-1)
                 if p.help:

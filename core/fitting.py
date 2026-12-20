@@ -8,6 +8,7 @@ The standard errors come from the Jacobian at the best fit.
 """
 
 from dataclasses import dataclass
+from typing import Any
 
 import numpy as np
 from scipy.optimize import minimize_scalar
@@ -84,7 +85,7 @@ def fit_exponential_rise(t, y, T0=None):
     best = int(np.argmin(sse))
     low = grid[max(best - 1, 0)]
     high = grid[min(best + 1, len(grid) - 1)]
-    found = minimize_scalar(lambda la: _linear_part(t, y, np.exp(la), T0)[2], bounds=(np.log(low), np.log(high)),
+    found: Any = minimize_scalar(lambda la: _linear_part(t, y, np.exp(la), T0)[2], bounds=(np.log(low), np.log(high)),
                             method="bounded", options={"xatol": 1e-10})
     a = float(np.exp(found.x)) if found.success and found.fun <= sse[best] else float(grid[best])
     T0_fit, C, sse_best = _linear_part(t, y, a, T0)

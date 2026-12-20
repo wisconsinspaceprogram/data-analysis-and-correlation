@@ -41,6 +41,7 @@ def split_venturi_tests(time, p_inlet, p_throat, p_outlet, min_start_pressure=18
     tests = []
     in_test = False
     peak = None
+    core_start, throat_min, min_pressure = 0, 0.0, 0.0     # set when a flow starts
     for i in range(n):
         pin, pth = pin_list[i], pth_list[i]
         if peak is None:

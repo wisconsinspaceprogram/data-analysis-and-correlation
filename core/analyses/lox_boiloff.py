@@ -80,7 +80,9 @@ class LoxBoiloff(Analysis):
 
         n2_time, n2_temp = t[used], temp[used]
         n2_p = p_psi[used] * KPA_PER_PSI  # [kPa]
-        p_sat = interpolate.interp1d(T_SAT_C, P_SAT_KPA, kind="cubic", fill_value="extrapolate")(n2_temp)
+        sat_curve = interpolate.interp1d(T_SAT_C, P_SAT_KPA, kind="cubic",
+                                         fill_value="extrapolate")  # pyright: ignore[reportArgumentType]  (scipy takes "extrapolate")
+        p_sat = np.asarray(sat_curve(n2_temp))
 
         a_tank = np.pi * (values["d_tank_in"] * M_PER_IN / 2) ** 2
         a_vent = np.pi * (values["d_vent_in"] * M_PER_IN / 2) ** 2

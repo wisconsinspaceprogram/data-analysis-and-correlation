@@ -24,7 +24,7 @@ import numpy as np
 from scipy.interpolate import RectBivariateSpline
 
 with contextlib.redirect_stdout(io.StringIO()):
-    from rocketcea.cea_obj_w_units import CEA_Obj
+    from rocketcea.cea_obj_w_units import CEA_Obj  # pyright: ignore[reportMissingImports]  (run with a Python that has rocketcea)
 
 G0 = 9.80665
 PA_PER_PSI = 6894.757293168

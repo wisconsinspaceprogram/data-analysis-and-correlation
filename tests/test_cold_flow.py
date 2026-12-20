@@ -1,6 +1,7 @@
 """The cold flow analysis on made-up data, the new log format (clock column), and the system model hookup"""
 
 from dataclasses import replace
+from typing import Any
 
 import numpy as np
 import pytest
@@ -25,7 +26,7 @@ def venturi_dp(mdot, throat_in, cd):
     return (mdot / (cd * area)) ** 2 * (1 - beta4) / (2 * RHO) / PSI
 
 
-def cold_flow_data(rate=10.0):
+def cold_flow_data(rate=10.0) -> tuple[dataset.Dataset, dict[str, Any]]:
     """IPA pressed at 0 s, LOX at 5 s, both mains open 30-32.5 s at known flows, vent at 50 s. Every PT reads
     off by a constant, and each venturi's dP by a bit more (as the real ones do)."""
     t = np.arange(-30, 60, 1 / rate)
@@ -174,7 +175,7 @@ def test_droop_forms():
     vol = cm.droop_for(cm.Calibration(regulator_droop=70.0), r)
     mass = cm.droop_for(cm.Calibration(regulator_droop=2.0, regulator_droop_form="mass"), r)
     chart = cm.droop_for(cm.Calibration(regulator_droop=0.3, regulator_droop_form="chart"), r)
-    assert isinstance(vol, cm.VolumeFlowDroop) and isinstance(mass, cm.MassFlowDroop)
+    assert isinstance(vol, cm.VolumeFlowDroop) and isinstance(mass, cm.MassFlowDroop) and chart is not None
     p_in, p_set = (1500.0 + 14.7) * PSI, (300.0 + 14.7) * PSI
     assert mass(p_in, 0.005, p_set) == pytest.approx(10.0 * PSI)        # 2 psi per g/s x 5 g/s
     # the same mass flow is a bigger volume flow at a lower setpoint, so the volume droop is bigger there

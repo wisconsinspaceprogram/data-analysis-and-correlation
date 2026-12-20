@@ -16,6 +16,7 @@ marks the next test, and the test is picked like the fills of the COPV fill anal
 import re
 from dataclasses import replace
 from datetime import datetime
+from typing import Any
 
 import numpy as np
 
@@ -33,7 +34,7 @@ CALIBRATIONS = ["Calibrated (10-24-26 cold flows)", "Model as it is", "Both"]
 # Fitted to the 10-24-26 water flows of Tests 8-11 (see README, "Cold flow calibration"): injector Cd multipliers,
 # added K (on the 0.442 in tube) upstream and downstream of the venturi inlet PT, the regulator droop in psi per L/s
 # of nitrogen, and the LOX tank volume the run-outs of the two blowdowns call for
-CALIBRATED = dict(lox_injector_cd=1.066, ipa_injector_cd=1.136, lox_k_up=2.20, ipa_k_up=2.01, lox_k_down=4.11,
+CALIBRATED: dict[str, Any] = dict(lox_injector_cd=1.066, ipa_injector_cd=1.136, lox_k_up=2.20, ipa_k_up=2.01, lox_k_down=4.11,
                   ipa_k_down=2.64, regulator_droop=73.5, regulator_droop_form="volume", lox_tank_l=30.5)
 
 
@@ -341,7 +342,7 @@ class ColdFlow(Analysis):
         return replace(dataset, time=dataset.time[a:b], values=dataset.values[a:b])
 
     # ------------------------------------------------------------------ measurement
-    def measure(self, dataset, values):
+    def measure(self, dataset, values) -> dict[str, Any]:
         rho = values["water_rho"]
         t = dataset.column(values["test_time"]) if values["test_time"] else dataset.t
         raw = {k: dataset.column(values[k]) for k in ("lox_tank", "lox_inlet", "lox_throat", "ipa_inlet", "ipa_throat",
@@ -449,7 +450,7 @@ class ColdFlow(Analysis):
         if "name" in test.info:
             stem = f"{stem}_{test.info['name']}"
             dataset = self._part(dataset, test)
-        m = self.measure(dataset, values)
+        m: dict[str, Any] = self.measure(dataset, values)
         t, g = m["t"], m["g"]
         notes = []
         detected = format_timeline(m["events"])
