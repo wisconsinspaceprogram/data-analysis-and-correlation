@@ -44,7 +44,7 @@ class Engine:
         return film / (core + film)
 
 
-FLAMINGO_2 = Engine("Flamingo-2", throat_d_in=1.314, chamber_d_in=3.5, expansion_ratio=5.0, model_eta_cstar=0.82,
+FLAMINGO_2 = Engine("Flamingo-2", throat_d_in=1.314, chamber_d_in=3.5, expansion_ratio=5.0, model_eta_cstar=0.71,
                     notes="LOX/IPA, film cooled. Design ~500 psig, ~1000 lbf.")
 FLAMINGO_1 = Engine("Flamingo-1", throat_d_in=1.314, chamber_d_in=3.5, expansion_ratio=5.0,
                     notes="Same as Flamingo-2 but with a chamber 0.25 in longer. Fired 3-29-26.")
