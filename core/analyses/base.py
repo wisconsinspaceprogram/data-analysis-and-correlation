@@ -74,6 +74,7 @@ class Result:
     notes: list = field(default_factory=list)
     exports: list = field(default_factory=list)
     table: list = field(default_factory=list)  # [header row, rows...] for results with one row per test or channel
+    tables: list = field(default_factory=list)  # more tables like `table`, shown after it
 
 
 class Analysis:

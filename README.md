@@ -56,7 +56,7 @@ Plots are drawn in the app. Each one has **Save PNG...** (matplotlib), and there
 
 | Analysis | Source | Notes |
 |---|---|---|
-| Hotfire | `Hotfire Analysis.ipynb` | Burn splitting, thrust, impulse, LOX and IPA mass flows, measured O/F, Isp, and c*, C_F and Isp efficiencies for the chosen engine. Exports a RASP `.eng` file, a thrust curve CSV and a performance CSV. |
+| Hotfire | `Hotfire Analysis.ipynb` | Burn splitting, thrust, impulse, LOX and IPA mass flows, measured O/F, Isp, and c*, C_F and Isp efficiencies for the chosen engine, and the system model's prediction of the burn. Exports a RASP `.eng` file, a thrust curve CSV and a performance CSV. |
 | Cold flow | new | Water through the feed system with the nozzle off. Measured flows, injector CdA, feed-line losses and jet force for each flow, with the system model's prediction of the same test drawn on top, and optionally the hotfire regulator setpoint. See below. |
 | Engine thermal correlation | new | Fits `T = T0 + C(1 - exp(-a t))` to each chosen thermocouple. t = 0 is the start of the burn found by the hotfire splitting. |
 | COPV fill | `COPV Fill Correlation.ipynb` | Fill splitting, COPV pressure and temperature. |
@@ -86,6 +86,15 @@ chamber diameter and nozzle as Flamingo-2; its chamber is 0.25 in longer.
   - Isp efficiency is the product of the two.
   CEA is looked up at the measured O/F: either the total O/F, or with the film cooling IPA taken out, using
   the injector's core and film hole areas.
+- **System model:** on by default. Runs the model's stand hotfire (external/system-model, today's
+  sequence with IPA lead) with the 10-24-26 cold-flow calibration, or as it is, or both. It uses this burn's
+  regulator lock-up (the tank pressures in the zero window, or typed in) and length (chamber above
+  100 psig), the bottle volume and starting pressure, and the tank fills; these aren't logged, so set them.
+  It also solves the model's liquid side alone at the measured burn-mean tank pressures ('From measured
+  tanks'), which takes the bottle, regulator and press lines out of the comparison. Without an IPA tank PT,
+  the IPA tank is set so the model's IPA venturi inlet matches the measured one. The results are a table of
+  burn means (measured, model, from measured tanks) and plots of the model on the data. Everything runs
+  offline. On 3-29-26 Run 2 the calibrated feed side from measured tanks gives 352 psig against 351 measured.
 - **Thrust from chamber pressure:** `F = nozzle efficiency x CEA C_F x Pc x A_t`. The nozzle efficiency is an
   input (default 0.97). This estimate is always computed and plotted next to the load cell, and the summary
   gives the **load cell factor** (chamber-pressure thrust / load cell). Set **Thrust used for impulse, Isp and
@@ -207,6 +216,7 @@ core/engines.py         engine geometry (Flamingo-1, Flamingo-2)
 core/cea.py             LOX/IPA CEA table lookup (core/data/cea_lox_ipa.json)
 core/plot_export.py     matplotlib PNG export
 core/coldflow_model.py  runs the system model for cold flows and hotfire setpoints
+core/hotfire_model.py   runs the system model against a hotfire (whole stand, and feed side from measured tanks)
 core/analyses/          one module per analysis
 tests/                  pytest suite
 tools/make_cea_table.py rebuilds the CEA table (Python 3.12 + rocketcea)

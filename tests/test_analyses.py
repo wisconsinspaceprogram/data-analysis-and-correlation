@@ -26,6 +26,8 @@ def make(columns, t, **series):
 def values_for(analysis, data, **overrides):
     params = analysis.params(data)
     raw = {p.key: p.default for p in params}
+    if analysis.name == "Hotfire":
+        raw["run_model"] = False  # the system model comparison has its own test
     raw.update(overrides)
     return parse_values(params, raw)
 
@@ -290,3 +292,31 @@ def test_missing_channel_is_an_error():
     params = analysis.params(data)
     with pytest.raises(AnalysisError, match="pick a channel"):
         parse_values(params, {p.key: p.default for p in params})
+
+
+def test_hotfire_model_comparison():
+    """The stand model at the burn's lock-up, and its feed side at the measured tank pressures"""
+    pytest.importorskip("scipy")
+    from core import coldflow_model as cm
+    try:
+        cm._import_model()
+    except cm.ModelUnavailable:
+        pytest.skip("system model not checked out")
+    analysis = BY_NAME["Hotfire"]
+    t = np.arange(0, 40, 0.02)
+    on = (t >= 20) & (t < 27)  # the burn of engine_data
+    tank = np.where(t > 5, np.where(on, 600.0, 800.0), 0.0)
+    base = engine_data(offsets=(0.0, 0.0, 0.0, 0.0))
+    cols = {label: base.column(label) for label in base.labels}
+    series = {f"c{i}": v for i, v in enumerate(cols.values())}
+    data = make([*cols, "LOX Tank Top [psi]", "IPA Tank [psi]"], t, **series, lox_tank=tank, ipa_tank=tank)
+    values = values_for(analysis, data, run_model=True, model_choice="Calibrated (10-24-26 cold flows)")
+    assert values["lox_tank"] == "LOX Tank Top [psi]" and values["ipa_tank"] == "IPA Tank [psi]"
+    result = analysis.run(data, values)
+    header, *rows = result.tables[0]
+    assert header == ["Burn mean", "Measured", "Model, calibrated", "From measured tanks, calibrated"]
+    table = {r[0]: r for r in rows}
+    assert table["LOX tank [psig]"][1] == "600" and table["LOX tank [psig]"][3] == "600"
+    assert 300 < float(table["Chamber [psig]"][2]) < 600 and 300 < float(table["Chamber [psig]"][3]) < 600
+    assert any(n.startswith("System model") and "lock-up 800 psig (from the data)" in n for n in result.notes)
+    assert any(p.title.startswith("Measured vs System Model") for p in result.plots)

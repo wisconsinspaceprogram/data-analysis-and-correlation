@@ -16,6 +16,7 @@ from core.dataset import find_channel
 from core.engines import DEFAULT_ENGINE, ENGINES
 
 N_PER_LBF = 4.44822162
+MODEL_CHOICES = ["Calibrated (10-24-26 cold flows)", "Calibrated and as it is", "As it is"]
 PA_PER_PSI = 6894.757293168
 M_PER_IN = 0.0254
 MM_PER_IN = 25.4
@@ -124,7 +125,8 @@ class Hotfire(Analysis):
     description = (
         "Finds each burn from the load cell. Computes thrust, impulse, the LOX and IPA mass flows from the venturis "
         "(m = Cd A sqrt(2 rho dP / (1 - beta^4))), the measured O/F, Isp, and the c*, C_F and Isp efficiencies against CEA for the "
-        "chosen engine. Exports the thrust curve as a RASP .eng file (OpenRocket) and as a CSV."
+        "chosen engine. Compares the burn with the system model: the whole stand at the burn's lock-up, and its feed side "
+        "solved from the measured tank pressures. Exports the thrust curve as a RASP .eng file (OpenRocket) and as a CSV."
     )
 
     def params(self, dataset):
@@ -143,6 +145,8 @@ class Hotfire(Analysis):
             Param("ipa_manifold", "IPA manifold", find_channel(labels, psi, ["ipa", "manifold"], ["ipa", "tank"]), "channel", units=psi, optional=True,
                   help="The notebook plotted this column as 'IPA tank'", group="Channels"),
             Param("lox_tank", "LOX tank", find_channel(labels, psi, ["lox", "tank"]), "channel", units=psi, optional=True, group="Channels"),
+            Param("ipa_tank", "IPA tank", find_channel(labels, psi, ["ipa", "tank"]), "channel", units=psi, optional=True, group="Channels",
+                  help="Used for the lock-up and the model comparison. Make sure it isn't the IPA manifold."),
             *hotfire_params(labels)[1:],
             Param("engine", "Engine", DEFAULT_ENGINE, "choice", choices=list(ENGINES), per_file=True, group="Engine",
                   help="Gives the throat area and nozzle for c* and C_F. Flamingo-1 was fired on 3-29-26."),
@@ -179,6 +183,20 @@ class Hotfire(Analysis):
             Param("rho_ipa", "IPA density [kg/m^3]", 786.0, group="Mass flow"),
             Param("assumed_of", "Assumed O/F without an IPA venturi", 1.0, group="Mass flow",
                   help="Only used when the IPA venturi channels are left empty: IPA flow = LOX flow / O/F"),
+            Param("run_model", "Compare with the system model", True, "bool", group="System model",
+                  help="Runs the stand model (external/system-model) at this burn's lock-up and length, and solves its feed side "
+                       "from the measured tank pressures. Offline; about 10-60 s."),
+            Param("model_choice", "Model", MODEL_CHOICES[0], "choice", choices=MODEL_CHOICES, group="System model"),
+            Param("bottle_l", "N2 bottle volume [L]", 49.0, per_file=True, group="System model",
+                  help="Water volume. Size 300 k-bottle about 49-50 L, size 200 about 44 L"),
+            Param("bottle_psig", "N2 bottle at the start [psig]", 2700.0, per_file=True, group="System model",
+                  help="Before the tanks are pre-pressed"),
+            Param("setpoint_psig", "Regulator lock-up [psig] (0 = from the data)", 0.0, per_file=True, group="System model",
+                  help="0 = the tank pressures in the zero window before the burn"),
+            Param("lox_fill", "LOX tank fill [%]", 66.7, per_file=True, group="System model", help="Of the 30.5 L tank"),
+            Param("ipa_fill", "IPA tank fill [%]", 98.0, per_file=True, group="System model", help="Of the 14 L tank"),
+            Param("model_eta_cstar", "Model c* efficiency (0 = the model's own)", 0.0, group="System model",
+                  help="The model's own is the 3-29-26 measurement. Put this burn's measured value here to see the feed side with it."),
             Param("title_note", "Plot title note", "", "text", help="Put in the plot titles, like 'Hotfire Attempt #5'. Empty = burn number.", group="Plot", per_file=True),
             Param("motor_name", "Motor name", "", "text", help="Empty = the engine's name", group=".eng export"),
             Param("diameter_in", "Motor diameter [in]", 4.0, group=".eng export"),
@@ -453,7 +471,115 @@ class Hotfire(Analysis):
             Export("Export thrust curve CSV", file_name + "_thrust_curve.csv", ".csv", write_curve),
             Export("Export performance CSV", file_name + "_performance.csv", ".csv", write_performance),
         ]
-        return Result(summary=summary, plots=plots, notes=notes, exports=exports, table=table)
+        tables = []
+        if values["run_model"]:
+            self.model_compare(dataset, values, t, shown, a, b, s0 - tc[0], tc[-1] - s1, pc_gauge, steady, zero, F, m_lox,
+                               m_ipa if has_ipa else None, suffix, xlabel, summary, plots, notes, tables)
+        return Result(summary=summary, plots=plots, notes=notes, exports=exports, table=table, tables=tables)
+
+    # ------------------------------------------------------------------ system model
+    def model_compare(self, dataset, values, t, shown, a, b, skip_start, skip_end, pc_gauge, steady, zero, F, m_lox, m_ipa,
+                      suffix, xlabel, summary, plots, notes, tables):
+        from core import coldflow_model as cm
+        from core import hotfire_model as hm
+        from core.analyses.cold_flow import CALIBRATED
+
+        def col(key):
+            return dataset.column(values[key]).astype(float) if values.get(key) else None
+
+        # lock-up: the tanks just before the burn
+        setpoint = values["setpoint_psig"]
+        if setpoint <= 0:
+            tanks = [float(np.nanmean(c[zero])) for c in (col("lox_tank"), col("ipa_tank")) if c is not None and np.count_nonzero(zero)]
+            setpoint = max(tanks) if tanks else 0.0
+        if setpoint < 50:
+            notes.append("System model not run: no tank pressure before the burn to take the regulator lock-up from. Type it in.")
+            return
+        # burn length the way the model counts it: chamber above 100 psig
+        ts, pcs = t[shown], pc_gauge[shown]
+        on = np.flatnonzero(pcs > 100)
+        if not len(on):
+            notes.append("System model not run: the chamber pressure never rose above 100 psig.")
+            return
+        t_on, burn = float(ts[on[0]]), float(ts[on[-1]] - ts[on[0]])
+        # measured burn means
+        meas = {key: float(np.nanmean(pc_gauge[steady])) if key == "chamber" else float(np.nanmean(c[steady]))
+                for key in hm.CHANNELS if (c := (pc_gauge if key == "chamber" else col(key))) is not None}
+        choice = values["model_choice"]
+        which = [w for w, on_ in (("calibrated", choice != MODEL_CHOICES[2]), ("as it is", choice != MODEL_CHOICES[0])) if on_]
+        eta = values["model_eta_cstar"]
+        runs, feeds = {}, {}
+        for w in which:
+            cal = cm.Calibration(**CALIBRATED) if w == "calibrated" else cm.Calibration()
+            try:
+                runs[w] = hm.run_stand(setpoint, burn, values["bottle_l"], values["bottle_psig"], values["lox_fill"] / 100,
+                                       values["ipa_fill"] / 100, cal, eta)
+            except cm.ModelUnavailable as e:
+                notes.append(f"System model not run: {e}")
+                return
+            except Exception as e:  # noqa: BLE001 - a model failure shouldn't hide the measurements
+                notes.append(f"System model ({w}) failed: {e}")
+                continue
+            if "lox_tank" in meas:
+                try:
+                    feeds[w] = hm.feed_from_tanks(meas["lox_tank"], cal, meas.get("ipa_tank"), meas.get("ipa_venturi_inlet"), eta)
+                except Exception as e:  # noqa: BLE001
+                    notes.append(f"Feed side from the measured tanks ({w}) failed: {e}")
+        if not runs:
+            return
+        first = next(iter(runs.values()))
+        notes.append(f"System model {cm.model_version()}: stand hotfire, today's sequence (IPA lead), lock-up {setpoint:.0f} psig"
+                     f"{' (from the data)' if values['setpoint_psig'] <= 0 else ''}, {values['bottle_l']:g} L bottle at "
+                     f"{values['bottle_psig']:.0f} psig ({first['prepress_bottle']:.0f} after pre-press), LOX {values['lox_fill']:g} % / "
+                     f"IPA {values['ipa_fill']:g} % full, c* efficiency {first['eta']:g}, burn {burn:.2f} s (chamber above 100 psig). "
+                     "'From measured tanks' solves only the liquid side at the measured burn-mean tank pressures"
+                     + ("" if "ipa_tank" in meas else (", with the IPA tank set to match the IPA venturi inlet" if "ipa_venturi_inlet" in meas
+                                                        else ", with the IPA tank taken equal to the LOX tank")) + ".")
+        for w, r in runs.items():
+            for warning in r["warnings"]:
+                notes.append(f"Model ({w}): {warning}")
+        # table: measured vs model burn means
+        mm = {w: hm.means(r, skip_start, skip_end) for w, r in runs.items()}
+        header = ["Burn mean", "Measured"] + [f"Model, {w}" for w in runs] + [f"From measured tanks, {w}" for w in feeds]
+        names = {"chamber": "Chamber [psig]", "lox_tank": "LOX tank [psig]", "ipa_tank": "IPA tank [psig]",
+                 "venturi_inlet": "LOX venturi inlet [psig]", "venturi_throat": "LOX venturi throat [psig]",
+                 "ipa_venturi_inlet": "IPA venturi inlet [psig]", "ipa_venturi_throat": "IPA venturi throat [psig]",
+                 "lox_manifold": "LOX manifold [psig]", "ipa_manifold": "IPA manifold [psig]"}
+        rows = []
+        for key, name in names.items():
+            mk = hm.CHANNELS[key]
+            rows.append([name, f"{meas[key]:.0f}" if key in meas else "-"] + [f"{mm[w].get(mk, np.nan):.0f}" for w in runs]
+                        + [f"{feeds[w][mk]:.0f}" if mk in feeds[w] else "-" for w in feeds])
+        for leg, m_meas in (("lox", m_lox), ("ipa", m_ipa)):
+            mk = hm.FLOWS[leg]
+            rows.append([f"{leg.upper()} flow [kg/s]", f"{m_meas:.3f}" if m_meas is not None else "-"] + [f"{mm[w][mk]:.3f}" for w in runs]
+                        + [f"{feeds[w][mk]:.3f}" for w in feeds])
+        rows.append(["Thrust [lbf]", f"{F / N_PER_LBF:.0f}"] + [f"{mm[w]['thrust']:.0f}" for w in runs] + [f"{feeds[w]['thrust']:.0f}" for w in feeds])
+        tables.append([header] + rows)
+        if "lox_tank" in meas:
+            for w in runs:
+                summary.append((f"Tank drop below lock-up, model {w}", f"{setpoint - mm[w]['p:lox_ullage']:.0f} psi (measured {setpoint - meas['lox_tank']:.0f})"))
+        for w in runs:
+            summary.append((f"Bottle, model {w}", f"{float(np.interp(0, runs[w]['t'], runs[w]['p:copv'])):.0f} psig at ignition, "
+                                                  f"{float(np.interp(runs[w]['burn'], runs[w]['t'], runs[w]['p:copv'])):.0f} at shutdown"))
+        # plots: data and model on the data's time axis
+        dash = {"calibrated": "dashed", "as it is": "dotted"}
+        colors = {"chamber": (20, 20, 20), "lox_tank": (60, 140, 230), "ipa_tank": (230, 120, 40), "lox_manifold": (40, 90, 170),
+                  "ipa_manifold": (190, 80, 20)}
+        series = []
+        for key in ("chamber", "lox_tank", "ipa_tank", "lox_manifold", "ipa_manifold"):
+            c = pc_gauge if key == "chamber" else col(key)
+            if c is not None:
+                series.append(Series(f"{names[key][:-7]}, measured", ts, c[shown], color=colors[key]))
+            for w, r in runs.items():
+                if hm.CHANNELS[key] in r:
+                    series.append(Series(f"{names[key][:-7]}, model {w}", r["t"] + t_on, r[hm.CHANNELS[key]], style=dash[w], color=colors[key]))
+        plots.append(Plot("Measured vs System Model" + suffix, xlabel, "Pressure [psig]", series, height=430))
+        flows = []
+        for w, r in runs.items():
+            flows += [Series(f"LOX, model {w}", r["t"] + t_on, r[hm.FLOWS['lox']], style=dash[w], color=(60, 140, 230)),
+                      Series(f"IPA, model {w}", r["t"] + t_on, r[hm.FLOWS['ipa']], style=dash[w], color=(230, 120, 40))]
+        plots.append(Plot("Model Mass Flow" + suffix, xlabel, "Mass Flow Rate [kg/s]", flows))
 
 
 def write_plain_csv(path, columns):

@@ -361,8 +361,10 @@ def _show(result):
         dpg.add_button(label="Save all plots as PNG...", width=-1, parent="an_exports", callback=_ask_all_pngs)
 
     dpg.delete_item("an_right", children_only=True)
-    if result.table:
-        header, *rows = result.table
+    for table in [result.table, *result.tables]:
+        if not table:
+            continue
+        header, *rows = table
         with dpg.table(parent="an_right", header_row=True, borders_innerH=True, borders_outerH=True, borders_innerV=True,
                        borders_outerV=True, policy=dpg.mvTable_SizingStretchProp, row_background=True):
             for column in header:
